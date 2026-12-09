@@ -55,7 +55,9 @@
                     <ul style="list-style: none; padding: 0; font-size: 0.85rem; color: #94a3b8; text-align: left; margin-top: 10px;">
                         <li>🏦 Banco/Bs: $<span id="dash-banco">0.00</span></li>
                         <li>💵 Efectivo ($): $<span id="dash-efectivo">0.00</span></li>
-                        <li>🪙 USDT: $<span id="dash-usdt">0.00</span></li>
+                        <li>🪙 USDT Francisco: $<span id="dash-usdt-francisco">0.00</span></li>
+                        <li>🪙 USDT Carlos: $<span id="dash-usdt-carlos">0.00</span></li>
+                        <li id="dash-usdt-legacy-row" style="display: none; color: #facc15;">🪙 USDT (sin asignar): $<span id="dash-usdt">0.00</span></li>
                     </ul>
                 </div>
                 <div class="stat-box">
@@ -98,7 +100,8 @@
                     <select id="venta-metodo">
                         <option value="BANCO">🏦 Pago Móvil / Efvo Bs (Banco)</option>
                         <option value="EFECTIVO">💵 Efectivo ($)</option>
-                        <option value="USDT">🪙 USDT</option>
+                        <option value="USDT_FRANCISCO">🪙 USDT Francisco</option>
+                        <option value="USDT_CARLOS">🪙 USDT Carlos</option>
                         <option value="CREDITO">📝 A Crédito (Deudores)</option>
                     </select>
 
@@ -124,24 +127,64 @@
             <div class="card">
                 <div class="card-title">Agregar / Actualizar Producto</div>
                 <label>Nombre del Producto</label>
-                <input type="text" id="inv-nombre">
+                <input type="text" id="inv-nombre" placeholder="Ej: Refresco 2L, Empanada...">
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px;">
                     <div><label>Costo ($)</label><input type="number" id="inv-costo" step="0.01"></div>
                     <div><label>Precio ($)</label><input type="number" id="inv-precio" step="0.01"></div>
                     <div><label>Stock</label><input type="number" id="inv-stock"></div>
                 </div>
-                <button id="btn-guardar-inv" class="btn-main">Guardar Producto</button>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button id="btn-guardar-inv" class="btn-main" style="flex: 2;">Guardar Producto</button>
+                    <button id="btn-cancelar-edit-inv" type="button" onclick="cancelarEdicionProductoCafetin()" class="btn-cancel" style="display: none; flex: 1;">Cancelar</button>
+                </div>
             </div>
             <div class="card">
-                <div class="card-title">Stock Actual</div>
-                <ul id="lista-inventario" style="list-style: none; padding: 0;"></ul>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                    <div class="card-title" style="margin: 0;">📦 Stock Actual (<span id="inv-cafetin-count">0</span> productos)</div>
+                    <strong style="color: #facc15; font-size: 0.95rem;">Total en Costo: $<span id="inv-cafetin-total">0.00</span></strong>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+                    <input type="text" id="inv-cafetin-buscar" placeholder="🔍 Buscar producto..." oninput="renderInventarioCafetin()" style="flex: 2; min-width: 160px; margin-bottom: 0; padding: 9px 12px; font-size: 0.92rem;">
+                    <select id="inv-cafetin-orden" onchange="renderInventarioCafetin()" style="flex: 1; min-width: 170px; margin-bottom: 0; padding: 9px 10px; font-size: 0.92rem;">
+                        <option value="ALFA">🔤 Alfabético (A → Z)</option>
+                        <option value="STOCK_DESC">📦 Mayor stock primero</option>
+                        <option value="STOCK_ASC">⚠️ Menor stock primero</option>
+                        <option value="PRECIO_DESC">💰 Mayor precio primero</option>
+                    </select>
+                </div>
+                <div class="table-wrap">
+                    <table class="inv-table">
+                        <thead>
+                            <tr>
+                                <th>Producto</th>
+                                <th style="width: 82px;">Costo</th>
+                                <th style="width: 82px;">Venta</th>
+                                <th style="width: 82px;">Ganancia</th>
+                                <th style="width: 72px;">Stock</th>
+                                <th style="width: 88px;">Total Costo</th>
+                                <th style="width: 60px;">Edit</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lista-inventario"></tbody>
+                    </table>
+                </div>
             </div>
         </section>
 
         <!-- PANEL 3: DEUDORES CAFETÍN -->
         <section id="panel-deudores" class="panel" style="display: none;">
             <div class="card">
-                <div class="card-title">Listado de Deudores</div>
+                <div class="card-title">👥 Listado de Deudores</div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
+                    <input type="text" id="deudores-cafetin-buscar" placeholder="🔍 Buscar deudor..." oninput="renderDeudoresCafetin()" style="flex: 2; min-width: 160px; margin-bottom: 0; padding: 9px 12px; font-size: 0.92rem;">
+                    <select id="deudores-cafetin-orden" onchange="renderDeudoresCafetin()" style="flex: 1; min-width: 185px; margin-bottom: 0; padding: 9px 10px; font-size: 0.92rem;">
+                        <option value="ALFA">🔤 Alfabético (A → Z)</option>
+                        <option value="MONTO_DESC">💰 Mayor monto primero</option>
+                        <option value="MONTO_ASC">💰 Menor monto primero</option>
+                        <option value="FECHA_ASC">📅 Fecha (más antigua)</option>
+                        <option value="FECHA_DESC">📅 Fecha (más reciente)</option>
+                    </select>
+                </div>
                 <ul id="lista-deudores" style="list-style: none; padding: 0;"></ul>
             </div>
         </section>
@@ -151,6 +194,9 @@
             <div class="card" style="border-color: #facc15; text-align: center;">
                 <small style="color: #94a3b8;">FONDO PASTOR (POR ENTREGAR)</small>
                 <h2 style="font-size: 2.5rem; color: #facc15; margin: 10px 0;">$<span id="saldo-pastor">0.00</span></h2>
+                <div id="pastor-pendiente-cierre" style="background: #0f172a; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 0.88rem; color: #cbd5e1;">
+                    Semana en curso (sin cerrar): Ventas $<span id="pastor-curso-ventas">0.00</span> | Ganancia $<span id="pastor-curso-ganancia">0.00</span> | 25% Pastor: <b style="color:#facc15;">$<span id="pastor-curso-25">0.00</span></b>
+                </div>
                 <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                     <button onclick="cerrarSemana()" style="flex:1; min-width: 160px; background: #38bdf8; color: #0f172a; padding: 12px;">Cerrar Semana (25%)</button>
                     <button onclick="abrirModalLiquidacion()" style="flex:1; min-width: 160px; background: #facc15; color: #0f172a; padding: 12px;">Registrar Liquidación</button>
@@ -169,8 +215,28 @@
         <!-- PANEL 5: LIBRO MAYOR CAFETÍN -->
         <section id="panel-historial" class="panel" style="display: none;">
             <div class="card" style="border-color: #facc15;">
-                <div class="card-title" style="color: #facc15;">Libro Mayor de Registros</div>
-                <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 16px;">Abonos de deudores y egresos de caja.</p>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                    <div class="card-title" style="margin: 0; color: #facc15;">📒 Libro Mayor de Registros</div>
+                    <button onclick="exportarLibroMayorCafetinExcel()" style="background: #10b981; color: #052e16; padding: 7px 12px; font-size: 0.85rem;">📥 Excel</button>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+                    <input type="text" id="hist-cafetin-buscar" placeholder="🔍 Buscar deudor, concepto o usuario..." oninput="renderHistorialGeneralCafetin()" style="flex: 2; min-width: 160px; margin-bottom: 0; padding: 9px 12px; font-size: 0.9rem;">
+                    <select id="hist-cafetin-tipo" onchange="renderHistorialGeneralCafetin()" style="flex: 1; min-width: 135px; margin-bottom: 0; padding: 9px 10px; font-size: 0.9rem;">
+                        <option value="TODOS">Todos</option>
+                        <option value="INGRESO">Solo Abonos (+)</option>
+                        <option value="EGRESO">Solo Egresos (-)</option>
+                    </select>
+                    <select id="hist-cafetin-periodo" onchange="renderHistorialGeneralCafetin()" style="flex: 1; min-width: 135px; margin-bottom: 0; padding: 9px 10px; font-size: 0.9rem;">
+                        <option value="30">Últimos 30 días</option>
+                        <option value="7">Últimos 7 días</option>
+                        <option value="TODOS">Todo el historial</option>
+                    </select>
+                </div>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; background: #0f172a; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 0.88rem; justify-content: space-between;">
+                    <span>Abonos: <b style="color: #4ade80;">+$<span id="hist-cafetin-tot-ing">0.00</span></b></span>
+                    <span>Egresos: <b style="color: #f87171;">-$<span id="hist-cafetin-tot-egr">0.00</span></b></span>
+                    <span>Registros: <b style="color: #38bdf8;" id="hist-cafetin-count">0</b></span>
+                </div>
                 <ul id="lista-historial-general" style="list-style: none; padding: 0;"></ul>
             </div>
         </section>
@@ -542,7 +608,8 @@
             <select id="egreso-bolsillo">
                 <option value="BANCO">Banco (Efectivo Bs)</option>
                 <option value="EFECTIVO">Efectivo ($)</option>
-                <option value="USDT">USDT</option>
+                <option value="USDT_FRANCISCO">USDT Francisco</option>
+                <option value="USDT_CARLOS">USDT Carlos</option>
             </select>
             <div class="modal-btn-row">
                 <button onclick="procesarEgreso()" class="btn-main" style="background: #f87171; flex: 1;">Registrar Egreso</button>
@@ -560,7 +627,8 @@
             <select id="abono-metodo">
                 <option value="BANCO">Pago Móvil o Efectivo Bs (Banco)</option>
                 <option value="EFECTIVO">Efectivo ($)</option>
-                <option value="USDT">USDT</option>
+                <option value="USDT_FRANCISCO">USDT Francisco</option>
+                <option value="USDT_CARLOS">USDT Carlos</option>
             </select>
             <div id="abono-banco-campos" style="display: block; background: #0f172a; padding: 10px; border-radius: 8px; margin-bottom: 12px;">
                 <input type="text" id="abono-ref" placeholder="Ref (PM) o Nota (Efvo Bs)">
@@ -775,7 +843,22 @@
         </div>
     </div>
 
-    <script src="app.js?v=22"></script>
+    <div id="modal-wa-cafetin" class="modal-bg">
+        <div class="modal-content" style="max-width: 480px;">
+            <h3 style="color: #22c55e; margin-bottom: 10px;">💬 Cobrar por WhatsApp — <span id="caf-wa-nombre"></span></h3>
+            <label>Teléfono WhatsApp (Ej: 04121234567)</label>
+            <input type="tel" id="caf-wa-telefono" placeholder="0412-0000000">
+            <label>Mensaje de cobro (puedes editarlo antes de enviar)</label>
+            <textarea id="caf-wa-mensaje" rows="4" style="resize: vertical; font-size: 0.94rem;"></textarea>
+            <div class="modal-btn-row" style="flex-wrap: wrap;">
+                <button onclick="enviarWhatsAppCafetin()" class="btn-main" style="background: #22c55e; color: #052e16; flex: 1.4;">💬 Abrir WhatsApp</button>
+                <button onclick="copiarMensajeWhatsAppCafetin()" style="background: #334155; color: #fff; padding: 12px; flex: 1;">📋 Copiar</button>
+                <button onclick="cerrarModal('modal-wa-cafetin')" class="btn-cancel" style="flex: 0.8;">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js?v=23"></script>
     <script src="bolsas.js?v=9"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {

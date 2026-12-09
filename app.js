@@ -173,17 +173,54 @@ window.ejecutarSQLConsola = async () => {
 // ==========================================
 // 4. DASHBOARD CAFETÍN (CAJA Y EGRESOS)
 // ==========================================
+function round2Caf(n) {
+    return Math.round(((parseFloat(n) || 0) + Number.EPSILON) * 100) / 100;
+}
+
+function escHtmlCaf(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function etiquetaBolsilloCafetin(codigo) {
+    const map = {
+        BANCO: 'Banco / Bs',
+        EFECTIVO: 'Efectivo ($)',
+        USDT_FRANCISCO: 'USDT Francisco',
+        USDT_CARLOS: 'USDT Carlos',
+        USDT: 'USDT',
+        CREDITO: 'Crédito'
+    };
+    return map[codigo] || codigo || '-';
+}
+
 async function cargarDashboard() {
     try {
         const { data: caja } = await db.from('caja_principal').select('*').eq('id', 1).single();
         const banco = caja ? parseFloat(caja.banco) || 0 : 0;
-        const usdt = caja ? parseFloat(caja.usdt) || 0 : 0;
         const efectivo = caja ? parseFloat(caja.efectivo) || 0 : 0;
-        const totalCaja = banco + usdt + efectivo;
+        const usdtFrancisco = caja ? parseFloat(caja.usdt_francisco) || 0 : 0;
+        const usdtCarlos = caja ? parseFloat(caja.usdt_carlos) || 0 : 0;
+        const usdtLegacy = caja ? parseFloat(caja.usdt) || 0 : 0;
+        const totalCaja = banco + efectivo + usdtFrancisco + usdtCarlos + usdtLegacy;
 
         document.getElementById('dash-banco').innerText = banco.toFixed(2);
-        document.getElementById('dash-usdt').innerText = usdt.toFixed(2);
         document.getElementById('dash-efectivo').innerText = efectivo.toFixed(2);
+        const elUsdtF = document.getElementById('dash-usdt-francisco');
+        const elUsdtC = document.getElementById('dash-usdt-carlos');
+        if (elUsdtF) elUsdtF.innerText = usdtFrancisco.toFixed(2);
+        if (elUsdtC) elUsdtC.innerText = usdtCarlos.toFixed(2);
+
+        const elLegacyRow = document.getElementById('dash-usdt-legacy-row');
+        const elLegacyVal = document.getElementById('dash-usdt');
+        if (elLegacyVal) elLegacyVal.innerText = usdtLegacy.toFixed(2);
+        if (elLegacyRow) elLegacyRow.style.display = usdtLegacy > 0.005 ? 'list-item' : 'none';
+
         document.getElementById('dash-caja').innerText = totalCaja.toFixed(2);
 
         const { data: deudores } = await db.from('deudores').select('deuda_acumulada');
@@ -202,22 +239,30 @@ window.abrirModalEgreso = () => abrirModal('modal-egreso');
 window.procesarEgreso = async () => {
     const concepto = document.getElementById('egreso-concepto').value.trim();
     let montoVal = document.getElementById('egreso-monto').value.replace(',', '.');
-    const monto = parseFloat(montoVal);
+    const monto = round2Caf(parseFloat(montoVal));
     const bolsillo = document.getElementById('egreso-bolsillo').value;
+    const colCaja = bolsillo.toLowerCase();
 
     if (!concepto || isNaN(monto) || monto <= 0) return alert('Datos inválidos o monto incorrecto');
 
     try {
-        const { data: caja } = await db.from('caja_principal').select('*').eq('id', 1).single();
-        const saldoBolsillo = parseFloat(caja[bolsillo.toLowerCase()]) || 0;
+        const { data: caja, error: errCaja } = await db.from('caja_principal').select('*').eq('id', 1).single();
+        if (errCaja) throw errCaja;
 
-        if (monto > saldoBolsillo) return alert(`No hay suficiente dinero en ${bolsillo}`);
+        if (!(colCaja in caja)) {
+            return alert(`Falta crear la columna "${colCaja}" en la tabla caja_principal de Supabase antes de registrar movimientos en ${etiquetaBolsilloCafetin(bolsillo)}.`);
+        }
 
-        await db.from('caja_principal').update({ [bolsillo.toLowerCase()]: saldoBolsillo - monto }).eq('id', 1);
+        const saldoBolsillo = parseFloat(caja[colCaja]) || 0;
+        if (monto > saldoBolsillo + 0.005) return alert(`No hay suficiente dinero en ${etiquetaBolsilloCafetin(bolsillo)} (Disponible: $${saldoBolsillo.toFixed(2)})`);
 
-        await db.from('movimientos_caja').insert([{
+        const { error: errUpd } = await db.from('caja_principal').update({ [colCaja]: round2Caf(saldoBolsillo - monto) }).eq('id', 1);
+        if (errUpd) throw errUpd;
+
+        const { error: errMov } = await db.from('movimientos_caja').insert([{
             tipo: 'EGRESO', monto, bolsillo, concepto, usuario: currentUser.email
         }]);
+        if (errMov) throw errMov;
 
         alert('✅ Egreso registrado.');
         cerrarModal('modal-egreso');
@@ -229,44 +274,96 @@ window.procesarEgreso = async () => {
 };
 
 // ==========================================
-// 5. INVENTARIO CAFETÍN
+// 5. INVENTARIO CAFETÍN (TABLA ORDENADA)
 // ==========================================
 let productoEditandoId = null;
+let cafetinInventarioData = [];
 
 async function cargarInventario() {
     try {
         const { data } = await db.from('inventario').select('*').order('nombre');
-        const lista = document.getElementById('lista-inventario');
-        lista.innerHTML = '';
-        let totalInv = 0;
-
-        if (data) {
-            data.forEach(p => {
-                totalInv += (p.costo_compra * p.stock);
-                const li = document.createElement('li');
-                li.className = 'historial-item';
-                li.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
-                li.innerHTML = `
-                    <div>
-                        <b style="color:#38bdf8;">${p.nombre}</b> (Stock: ${p.stock})<br>
-                        <small style="color:#94a3b8;">Costo: $${p.costo_compra} | Venta: $${p.precio_venta}</small>
-                    </div>
-                    <button style="background:#334155;color:white;padding:8px 12px;border-radius:6px;">✏️</button>
-                `;
-                li.querySelector('button').onclick = () => editarProducto(p.id, p.nombre, p.costo_compra, p.precio_venta, p.stock);
-                lista.appendChild(li);
-            });
-        }
-        document.getElementById('dash-inv').innerText = totalInv.toFixed(2);
+        cafetinInventarioData = data || [];
+        renderInventarioCafetin();
     } catch (e) {
         console.error('Error inventario:', e);
     }
 }
 
+window.renderInventarioCafetin = () => {
+    const tbody = document.getElementById('lista-inventario');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    let totalInvGlobal = 0;
+    cafetinInventarioData.forEach(p => {
+        totalInvGlobal += (parseFloat(p.costo_compra) || 0) * (parseFloat(p.stock) || 0);
+    });
+
+    const elDashInv = document.getElementById('dash-inv');
+    const elInvTotal = document.getElementById('inv-cafetin-total');
+    const elInvCount = document.getElementById('inv-cafetin-count');
+    if (elDashInv) elDashInv.innerText = totalInvGlobal.toFixed(2);
+    if (elInvTotal) elInvTotal.innerText = totalInvGlobal.toFixed(2);
+    if (elInvCount) elInvCount.innerText = cafetinInventarioData.length;
+
+    const q = (document.getElementById('inv-cafetin-buscar')?.value || '').trim().toLowerCase();
+    const orden = document.getElementById('inv-cafetin-orden')?.value || 'ALFA';
+
+    let lista = cafetinInventarioData.filter(p => !q || (p.nombre || '').toLowerCase().includes(q));
+
+    lista.sort((a, b) => {
+        if (orden === 'STOCK_DESC') return (parseFloat(b.stock) || 0) - (parseFloat(a.stock) || 0);
+        if (orden === 'STOCK_ASC') return (parseFloat(a.stock) || 0) - (parseFloat(b.stock) || 0);
+        if (orden === 'PRECIO_DESC') return (parseFloat(b.precio_venta) || 0) - (parseFloat(a.precio_venta) || 0);
+        return (a.nombre || '').localeCompare(b.nombre || '', 'es', { sensitivity: 'base' });
+    });
+
+    if (lista.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:16px;">No se encontraron productos.</td></tr>';
+        return;
+    }
+
+    lista.forEach(p => {
+        const costo = parseFloat(p.costo_compra) || 0;
+        const venta = parseFloat(p.precio_venta) || 0;
+        const stock = parseInt(p.stock) || 0;
+        const gan = venta - costo;
+        const totalCosto = costo * stock;
+
+        let stockColor = '#4ade80';
+        if (stock <= 0) stockColor = '#f87171';
+        else if (stock <= 3) stockColor = '#facc15';
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><strong style="color:#fff;">${escHtmlCaf(p.nombre)}</strong></td>
+            <td style="color:#94a3b8;">$${costo.toFixed(2)}</td>
+            <td style="color:#38bdf8; font-weight:700;">$${venta.toFixed(2)}</td>
+            <td style="color:${gan >= 0 ? '#4ade80' : '#f87171'}; font-weight:700;">$${gan.toFixed(2)}</td>
+            <td><b style="color:${stockColor};">${stock}</b></td>
+            <td style="color:#facc15; font-weight:700;">$${totalCosto.toFixed(2)}</td>
+            <td><button class="btn-edit-caf-inv" style="background:#334155; color:white; padding:6px 10px; font-size:0.85rem;">✏️</button></td>
+        `;
+        tr.querySelector('.btn-edit-caf-inv').onclick = () => editarProducto(p.id, p.nombre, costo, venta, stock);
+        tbody.appendChild(tr);
+    });
+};
+
+window.cancelarEdicionProductoCafetin = () => {
+    productoEditandoId = null;
+    document.getElementById('inv-nombre').value = '';
+    document.getElementById('inv-costo').value = '';
+    document.getElementById('inv-precio').value = '';
+    document.getElementById('inv-stock').value = '';
+    document.getElementById('btn-guardar-inv').innerText = 'Guardar Producto';
+    const btnCancel = document.getElementById('btn-cancelar-edit-inv');
+    if (btnCancel) btnCancel.style.display = 'none';
+};
+
 document.getElementById('btn-guardar-inv').onclick = async () => {
     const nombre = document.getElementById('inv-nombre').value.trim();
-    const costo_compra = parseFloat(document.getElementById('inv-costo').value.replace(',', '.'));
-    const precio_venta = parseFloat(document.getElementById('inv-precio').value.replace(',', '.'));
+    const costo_compra = round2Caf(parseFloat(document.getElementById('inv-costo').value.replace(',', '.')));
+    const precio_venta = round2Caf(parseFloat(document.getElementById('inv-precio').value.replace(',', '.')));
     const stock = parseInt(document.getElementById('inv-stock').value);
 
     if (!nombre || isNaN(costo_compra) || isNaN(precio_venta) || isNaN(stock)) return alert('Llena todos los campos correctamente.');
@@ -280,8 +377,7 @@ document.getElementById('btn-guardar-inv').onclick = async () => {
             if (ext) await db.from('inventario').update({ costo_compra, precio_venta, stock }).eq('id', ext.id);
             else await db.from('inventario').insert([{ nombre, costo_compra, precio_venta, stock }]);
         }
-        document.querySelectorAll('#panel-inventario input').forEach(i => i.value = '');
-        document.getElementById('btn-guardar-inv').innerText = 'Guardar Producto';
+        cancelarEdicionProductoCafetin();
         cargarTodo();
     } catch (e) {
         alert(e.message);
@@ -295,6 +391,8 @@ window.editarProducto = (id, nombre, costo, precio, stock) => {
     document.getElementById('inv-precio').value = precio;
     document.getElementById('inv-stock').value = stock;
     document.getElementById('btn-guardar-inv').innerText = 'Actualizar Producto';
+    const btnCancel = document.getElementById('btn-cancelar-edit-inv');
+    if (btnCancel) btnCancel.style.display = 'inline-block';
     window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
@@ -461,14 +559,22 @@ document.getElementById('btn-procesar-venta').onclick = async () => {
         }]);
 
         if (metodo !== 'CREDITO') {
-            const { data: caja } = await db.from('caja_principal').select('*').eq('id', 1).single();
-            await db.from('caja_principal').update({ [metodo.toLowerCase()]: parseFloat(caja[metodo.toLowerCase()]) + ventaTotal }).eq('id', 1);
+            const colCaja = metodo.toLowerCase();
+            const { data: caja, error: errCaja } = await db.from('caja_principal').select('*').eq('id', 1).single();
+            if (errCaja) throw errCaja;
+            if (!(colCaja in caja)) {
+                throw new Error(`Falta crear la columna "${colCaja}" en caja_principal de Supabase.`);
+            }
+            const { error: errUpd } = await db.from('caja_principal').update({
+                [colCaja]: round2Caf((parseFloat(caja[colCaja]) || 0) + ventaTotal)
+            }).eq('id', 1);
+            if (errUpd) throw errUpd;
         } else {
             const { data: dExistente } = await db.from('deudores').select('id, deuda_acumulada').ilike('nombre', cliente).maybeSingle();
             if (dExistente) {
-                await db.from('deudores').update({ deuda_acumulada: parseFloat(dExistente.deuda_acumulada) + ventaTotal }).eq('id', dExistente.id);
+                await db.from('deudores').update({ deuda_acumulada: round2Caf((parseFloat(dExistente.deuda_acumulada) || 0) + ventaTotal) }).eq('id', dExistente.id);
             } else {
-                await db.from('deudores').insert([{ nombre: cliente, deuda_acumulada: ventaTotal }]);
+                await db.from('deudores').insert([{ nombre: cliente, deuda_acumulada: round2Caf(ventaTotal) }]);
             }
         }
 
@@ -513,12 +619,12 @@ async function cargarHistorialPOS() {
             html += `
                 <div class="historial-item" style="border-left-color: ${colorMetodo};">
                     <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
-                        <strong style="color: #fff;">${v.cliente || 'Cliente General'}</strong>
+                        <strong style="color: #fff;">${escHtmlCaf(v.cliente || 'Cliente General')}</strong>
                         <b style="color:${colorMetodo};">$${(parseFloat(v.total) || 0).toFixed(2)}</b>
                     </div>
                     <div style="color:#cbd5e1; font-size:0.88rem;">
-                        Venta: ${v.producto} <br>
-                        <small style="color:#94a3b8;">Pago: ${v.metodo_pago} ${detallesStr}</small>
+                        Venta: ${escHtmlCaf(v.producto)} <br>
+                        <small style="color:#94a3b8;">Pago: ${escHtmlCaf(etiquetaBolsilloCafetin(v.metodo_pago))} ${detallesStr}</small>
                     </div>
                 </div>
             `;
@@ -531,57 +637,207 @@ async function cargarHistorialPOS() {
 }
 
 // ==========================================
-// 7. DEUDORES Y ABONOS CAFETÍN
+// 7. DEUDORES, ABONOS Y COBRO WHATSAPP CAFETÍN
 // ==========================================
+const CAF_WA_STORAGE_KEY = 'cafetin_wa_telefonos_v1';
+let cafetinDeudoresData = [];
+let cafWaClienteActual = '';
+
+function cargarAgendaWaCafetin() {
+    try {
+        const raw = localStorage.getItem(CAF_WA_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function guardarTelWaCafetin(nombre, tel) {
+    const k = (nombre || '').trim().toLowerCase();
+    if (!k) return;
+    const ag = cargarAgendaWaCafetin();
+    const limpio = (tel || '').trim();
+    if (limpio) ag[k] = limpio;
+    else delete ag[k];
+    try {
+        localStorage.setItem(CAF_WA_STORAGE_KEY, JSON.stringify(ag));
+    } catch (e) {}
+}
+
+function normalizarTelVeCafetin(tel) {
+    let digits = String(tel || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('0') && digits.length === 11) digits = '58' + digits.slice(1);
+    else if (digits.length === 10 && (digits.startsWith('41') || digits.startsWith('42') || digits.startsWith('2'))) digits = '58' + digits;
+    return digits;
+}
+
 async function cargarDeudores() {
     try {
-        const { data } = await db.from('deudores').select('*').order('nombre');
-        const lista = document.getElementById('lista-deudores');
-        lista.innerHTML = '';
-        if (data) {
-            data.forEach(d => {
-                const deuda = parseFloat(d.deuda_acumulada);
-                lista.innerHTML += `
-                    <li class="historial-item" style="display:flex; justify-content:space-between; align-items:center;">
-                        <div><strong style="color: #f87171;">${d.nombre}</strong><br>Deuda: <b>$${deuda.toFixed(2)}</b></div>
-                        <button data-id="${d.id}" data-nombre="${d.nombre}" data-deuda="${deuda}" onclick="prepararAbono(this.dataset.id, this.dataset.nombre, parseFloat(this.dataset.deuda))" style="background:#4ade80; color:#0f172a; padding:10px 16px;">Abonar</button>
-                    </li>`;
-            });
-        }
+        const [resDeud, resCred] = await Promise.all([
+            db.from('deudores').select('*').order('nombre'),
+            db.from('ventas_registro').select('cliente, fecha').eq('metodo_pago', 'CREDITO').order('fecha', { ascending: true })
+        ]);
+
+        const fechasPorCliente = {};
+        (resCred.data || []).forEach(v => {
+            const k = (v.cliente || '').trim().toLowerCase();
+            const ts = v.fecha ? new Date(v.fecha).getTime() : 0;
+            if (!k || !ts) return;
+            if (!fechasPorCliente[k]) fechasPorCliente[k] = { min: ts, max: ts };
+            else {
+                if (ts < fechasPorCliente[k].min) fechasPorCliente[k].min = ts;
+                if (ts > fechasPorCliente[k].max) fechasPorCliente[k].max = ts;
+            }
+        });
+
+        cafetinDeudoresData = (resDeud.data || []).map(d => {
+            const k = (d.nombre || '').trim().toLowerCase();
+            const fallbackTs = d.updated_at || d.created_at || d.fecha ? new Date(d.updated_at || d.created_at || d.fecha).getTime() : 0;
+            const infoF = fechasPorCliente[k];
+            return {
+                id: d.id,
+                nombre: d.nombre,
+                deuda: round2Caf(d.deuda_acumulada),
+                fechaMin: infoF ? infoF.min : fallbackTs,
+                fechaMax: infoF ? infoF.max : fallbackTs
+            };
+        });
+
+        renderDeudoresCafetin();
     } catch (e) {
         console.error('Error cargando deudores:', e);
     }
 }
 
+window.renderDeudoresCafetin = () => {
+    const lista = document.getElementById('lista-deudores');
+    if (!lista) return;
+    lista.innerHTML = '';
+
+    const q = (document.getElementById('deudores-cafetin-buscar')?.value || '').trim().toLowerCase();
+    const orden = document.getElementById('deudores-cafetin-orden')?.value || 'ALFA';
+
+    let items = cafetinDeudoresData.filter(d => !q || (d.nombre || '').toLowerCase().includes(q));
+
+    if (items.length === 0) {
+        lista.innerHTML = '<li class="historial-item" style="color:#94a3b8; text-align:center;">No hay deudores para mostrar.</li>';
+        return;
+    }
+
+    items.sort((a, b) => {
+        if (orden === 'MONTO_DESC') return b.deuda - a.deuda;
+        if (orden === 'MONTO_ASC') return a.deuda - b.deuda;
+        if (orden === 'FECHA_ASC') return (a.fechaMin || Number.MAX_SAFE_INTEGER) - (b.fechaMin || Number.MAX_SAFE_INTEGER);
+        if (orden === 'FECHA_DESC') return (b.fechaMax || 0) - (a.fechaMax || 0);
+        return (a.nombre || '').localeCompare(b.nombre || '', 'es', { sensitivity: 'base' });
+    });
+
+    items.forEach(d => {
+        const fechaTxt = d.fechaMax
+            ? `<small style="display:block; color:#94a3b8; font-size:0.78rem;">Últ. crédito: ${new Date(d.fechaMax).toLocaleDateString('es-VE')}</small>`
+            : '';
+
+        const li = document.createElement('li');
+        li.className = 'historial-item';
+        li.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;';
+        li.innerHTML = `
+            <div>
+                <strong style="color: #f87171; font-size:1.05rem;">${escHtmlCaf(d.nombre)}</strong><br>
+                Deuda: <b style="color:#fff;">$${d.deuda.toFixed(2)}</b>
+                ${fechaTxt}
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn-caf-wa" style="background:#22c55e; color:#052e16; padding:9px 12px; font-size:0.88rem;">💬 Cobrar</button>
+                <button class="btn-caf-abonar" style="background:#38bdf8; color:#0f172a; padding:9px 14px; font-size:0.88rem;">Abonar</button>
+            </div>
+        `;
+        li.querySelector('.btn-caf-wa').onclick = () => abrirWhatsAppCafetin(d.nombre, d.deuda);
+        li.querySelector('.btn-caf-abonar').onclick = () => prepararAbono(d.id, d.nombre, d.deuda);
+        lista.appendChild(li);
+    });
+};
+
+window.abrirWhatsAppCafetin = (nombre, deuda) => {
+    cafWaClienteActual = nombre;
+    const agenda = cargarAgendaWaCafetin();
+    const tel = agenda[(nombre || '').trim().toLowerCase()] || '';
+    document.getElementById('caf-wa-nombre').innerText = nombre;
+    document.getElementById('caf-wa-telefono').value = tel;
+    document.getElementById('caf-wa-mensaje').value = `Buen día hermano, le recordamos su cuenta pendiente de $${parseFloat(deuda).toFixed(2)} en el cafetín CDO`;
+    abrirModal('modal-wa-cafetin');
+};
+
+window.enviarWhatsAppCafetin = () => {
+    const tel = document.getElementById('caf-wa-telefono').value.trim();
+    const msg = document.getElementById('caf-wa-mensaje').value.trim();
+    if (!msg) return alert('El mensaje está vacío.');
+    if (tel) guardarTelWaCafetin(cafWaClienteActual, tel);
+    const num = normalizarTelVeCafetin(tel);
+    const url = num
+        ? `https://wa.me/${num}?text=${encodeURIComponent(msg)}`
+        : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank', 'noopener');
+};
+
+window.copiarMensajeWhatsAppCafetin = async () => {
+    const tel = document.getElementById('caf-wa-telefono').value.trim();
+    if (tel) guardarTelWaCafetin(cafWaClienteActual, tel);
+    const msg = document.getElementById('caf-wa-mensaje').value.trim();
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(msg);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = msg;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+        alert('Mensaje de cobro copiado.');
+    } catch (e) {
+        alert('No se pudo copiar automáticamente.');
+    }
+};
+
 window.prepararAbono = (id, nombre, deuda) => {
     deudorActualId = id;
     deudorActualNombre = nombre;
-    deudorActualDeuda = deuda;
+    deudorActualDeuda = round2Caf(deuda);
     document.getElementById('abono-nombre-lbl').innerText = nombre;
     abrirModal('modal-abono');
 };
 
 window.procesarAbonoDeudor = async () => {
     let montoVal = document.getElementById('abono-monto').value.replace(',', '.');
-    const monto = parseFloat(montoVal);
+    const monto = round2Caf(parseFloat(montoVal));
     const metodo = document.getElementById('abono-metodo').value;
+    const colCaja = metodo.toLowerCase();
     const ref = document.getElementById('abono-ref').value || '-';
     const bsVal = document.getElementById('abono-bs').value.replace(',', '.');
     const bs = parseFloat(bsVal) || 0;
 
     if (isNaN(monto) || monto <= 0) return alert('Monto inválido.');
-    if (monto > deudorActualDeuda) return alert(`No puedes abonar más de lo que debe ($${deudorActualDeuda.toFixed(2)}).`);
+    if (monto > deudorActualDeuda + 0.005) return alert(`No puedes abonar más de lo que debe ($${deudorActualDeuda.toFixed(2)}).`);
 
     try {
-        const nuevaDeuda = deudorActualDeuda - monto;
+        const { data: caja, error: errCaja } = await db.from('caja_principal').select('*').eq('id', 1).single();
+        if (errCaja) throw errCaja;
+        if (!(colCaja in caja)) {
+            return alert(`Falta crear la columna "${colCaja}" en caja_principal de Supabase antes de abonar en ${etiquetaBolsilloCafetin(metodo)}.`);
+        }
 
-        if (nuevaDeuda <= 0) await db.from('deudores').delete().eq('id', deudorActualId);
+        const nuevaDeuda = round2Caf(deudorActualDeuda - monto);
+
+        if (nuevaDeuda <= 0.005) await db.from('deudores').delete().eq('id', deudorActualId);
         else await db.from('deudores').update({ deuda_acumulada: nuevaDeuda }).eq('id', deudorActualId);
 
-        const { data: caja } = await db.from('caja_principal').select('*').eq('id', 1).single();
-        if (caja) {
-            await db.from('caja_principal').update({ [metodo.toLowerCase()]: parseFloat(caja[metodo.toLowerCase()]) + monto }).eq('id', 1);
-        }
+        const { error: errUpd } = await db.from('caja_principal').update({
+            [colCaja]: round2Caf((parseFloat(caja[colCaja]) || 0) + monto)
+        }).eq('id', 1);
+        if (errUpd) throw errUpd;
 
         const userEmail = currentUser && currentUser.email ? currentUser.email : 'Usuario';
         await db.from('historial_deudores').insert([{
@@ -602,34 +858,91 @@ window.procesarAbonoDeudor = async () => {
 };
 
 // ==========================================
-// 8. PASTOR (CIERRES Y LIQUIDACIONES)
+// 8. PASTOR (CIERRES CON VENTA TOTAL Y 2 DECIMALES)
 // ==========================================
 async function cargarPastor() {
     try {
-        const { data: c } = await db.from('cuenta_pastor').select('saldo_acumulado').eq('id', 1).single();
-        document.getElementById('saldo-pastor').innerText = c ? parseFloat(c.saldo_acumulado).toFixed(2) : '0.00';
+        const [resCuenta, resCierres, resHist, resVentas] = await Promise.all([
+            db.from('cuenta_pastor').select('saldo_acumulado').eq('id', 1).single(),
+            db.from('cierres_semanales').select('*').order('fecha', { ascending: false }),
+            db.from('historial_pastor').select('*').order('fecha', { ascending: false }),
+            db.from('ventas_registro').select('fecha, total, ganancia_neta, cerrado')
+        ]);
 
-        const { data: cierres } = await db.from('cierres_semanales').select('*').order('fecha', { ascending: false });
+        const c = resCuenta.data;
+        document.getElementById('saldo-pastor').innerText = c ? (parseFloat(c.saldo_acumulado) || 0).toFixed(2) : '0.00';
+
+        const todasVentas = resVentas.data || [];
+        let cursoVentas = 0;
+        let cursoGanancia = 0;
+        todasVentas.forEach(v => {
+            if (!v.cerrado) {
+                cursoVentas += parseFloat(v.total) || 0;
+                cursoGanancia += parseFloat(v.ganancia_neta) || 0;
+            }
+        });
+        const elCV = document.getElementById('pastor-curso-ventas');
+        const elCG = document.getElementById('pastor-curso-ganancia');
+        const elC25 = document.getElementById('pastor-curso-25');
+        if (elCV) elCV.innerText = round2Caf(cursoVentas).toFixed(2);
+        if (elCG) elCG.innerText = round2Caf(cursoGanancia).toFixed(2);
+        if (elC25) elC25.innerText = round2Caf(cursoGanancia * 0.25).toFixed(2);
+
+        const cierres = resCierres.data || [];
         const lc = document.getElementById('lista-cierres-pastor');
         lc.innerHTML = '';
-        if (cierres) cierres.forEach(c => {
-            lc.innerHTML += `
-                <li class="historial-item" style="border-left-color: #38bdf8;">
-                    <b>${new Date(c.fecha).toLocaleDateString()}</b> - Ganancia Neta: <span style="color:#4ade80;">$${c.ganancia_total}</span> | <b>25% Pastor: <span style="color:#facc15;">$${c.porcion_pastor}</span></b>
-                </li>`;
-        });
 
-        const { data: hist } = await db.from('historial_pastor').select('*').order('fecha', { ascending: false });
+        if (cierres.length === 0) {
+            lc.innerHTML = '<li class="historial-item" style="color:#94a3b8; text-align:center;">No hay cierres semanales registrados.</li>';
+        } else {
+            cierres.forEach((cierre, idx) => {
+                const fechaCierre = new Date(cierre.fecha);
+                const fechaAnterior = (idx + 1 < cierres.length) ? new Date(cierres[idx + 1].fecha) : new Date(0);
+                const ganTotal = round2Caf(cierre.ganancia_total);
+                const porcion = round2Caf(cierre.porcion_pastor);
+
+                let ventaTotal = null;
+                if (cierre.venta_total !== undefined && cierre.venta_total !== null && !isNaN(parseFloat(cierre.venta_total))) {
+                    ventaTotal = round2Caf(cierre.venta_total);
+                } else {
+                    let suma = 0;
+                    todasVentas.forEach(v => {
+                        const fv = new Date(v.fecha);
+                        if (fv > fechaAnterior && fv <= fechaCierre) {
+                            suma += parseFloat(v.total) || 0;
+                        }
+                    });
+                    ventaTotal = round2Caf(suma);
+                }
+
+                lc.innerHTML += `
+                    <li class="historial-item" style="border-left-color: #38bdf8;">
+                        <b>${fechaCierre.toLocaleDateString('es-VE')}</b>
+                        <div style="margin-top:4px; display:flex; gap:10px; flex-wrap:wrap; font-size:0.92rem;">
+                            <span>Venta Total: <b style="color:#38bdf8;">$${ventaTotal.toFixed(2)}</b></span>
+                            <span>| Ganancia Neta: <b style="color:#4ade80;">$${ganTotal.toFixed(2)}</b></span>
+                            <span>| <b>25% Pastor: <span style="color:#facc15;">$${porcion.toFixed(2)}</span></b></span>
+                        </div>
+                    </li>`;
+            });
+        }
+
+        const hist = resHist.data || [];
         const lh = document.getElementById('lista-historial-pastor');
         lh.innerHTML = '';
-        if (hist) hist.forEach(h => {
-            const usuarioStr = h.usuario ? h.usuario.split('@')[0] : 'Desconocido';
-            lh.innerHTML += `
-                <li class="historial-item" style="border-left-color: #f87171;">
-                    <span style="color:#94a3b8; font-size:0.8rem;">${new Date(h.fecha).toLocaleString()}</span><br>
-                    Retiro/Pago: <b style="color:#f87171;">-$${h.monto}</b> <br> <small>Registrado por: ${usuarioStr}</small>
-                </li>`;
-        });
+        if (hist.length === 0) {
+            lh.innerHTML = '<li class="historial-item" style="color:#94a3b8; text-align:center;">No hay liquidaciones registradas.</li>';
+        } else {
+            hist.forEach(h => {
+                const usuarioStr = h.usuario ? h.usuario.split('@')[0] : 'Desconocido';
+                const montoFmt = round2Caf(h.monto).toFixed(2);
+                lh.innerHTML += `
+                    <li class="historial-item" style="border-left-color: #f87171;">
+                        <span style="color:#94a3b8; font-size:0.8rem;">${new Date(h.fecha).toLocaleString('es-VE')}</span><br>
+                        Retiro/Pago: <b style="color:#f87171;">-$${montoFmt}</b> <br> <small>Registrado por: ${escHtmlCaf(usuarioStr)}</small>
+                    </li>`;
+            });
+        }
     } catch (e) {
         console.error('Error cargando pastor', e);
     }
@@ -638,20 +951,43 @@ async function cargarPastor() {
 window.cerrarSemana = async () => {
     if (!confirm('¿Seguro que deseas calcular el 25% de todas las ventas pendientes desde el último cierre?')) return;
     try {
-        const { data: ventas } = await db.from('ventas_registro').select('ganancia_neta').eq('cerrado', false);
+        const { data: ventas } = await db.from('ventas_registro').select('total, ganancia_neta').eq('cerrado', false);
         if (!ventas || ventas.length === 0) return alert('No hay ventas nuevas registradas desde el último cierre.');
 
+        let ventaTotal = 0;
         let gananciaTotal = 0;
-        ventas.forEach(v => gananciaTotal += parseFloat(v.ganancia_neta));
-        const porcion = gananciaTotal * 0.25;
+        ventas.forEach(v => {
+            ventaTotal += parseFloat(v.total) || 0;
+            gananciaTotal += parseFloat(v.ganancia_neta) || 0;
+        });
+        ventaTotal = round2Caf(ventaTotal);
+        gananciaTotal = round2Caf(gananciaTotal);
+        const porcion = round2Caf(gananciaTotal * 0.25);
 
         const { data: fondo } = await db.from('cuenta_pastor').select('saldo_acumulado').eq('id', 1).single();
-        await db.from('cuenta_pastor').update({ saldo_acumulado: parseFloat(fondo.saldo_acumulado) + porcion }).eq('id', 1);
+        await db.from('cuenta_pastor').update({ saldo_acumulado: round2Caf((parseFloat(fondo.saldo_acumulado) || 0) + porcion) }).eq('id', 1);
 
         await db.from('ventas_registro').update({ cerrado: true }).eq('cerrado', false);
-        await db.from('cierres_semanales').insert([{ ganancia_total: gananciaTotal, porcion_pastor: porcion }]);
 
-        alert(`✅ Semana cerrada exitosamente.\nGanancia Neta calculada: $${gananciaTotal.toFixed(2)}\n25% agregado al Pastor: $${porcion.toFixed(2)}`);
+        const resIns = await db.from('cierres_semanales').insert([{
+            venta_total: ventaTotal,
+            ganancia_total: gananciaTotal,
+            porcion_pastor: porcion
+        }]);
+        if (resIns.error) {
+            const msg = String(resIns.error.message || '');
+            if (resIns.error.code === 'PGRST204' || msg.toLowerCase().includes('venta_total')) {
+                const resFallback = await db.from('cierres_semanales').insert([{
+                    ganancia_total: gananciaTotal,
+                    porcion_pastor: porcion
+                }]);
+                if (resFallback.error) throw resFallback.error;
+            } else {
+                throw resIns.error;
+            }
+        }
+
+        alert(`✅ Semana cerrada exitosamente.\nVenta Total: $${ventaTotal.toFixed(2)}\nGanancia Neta: $${gananciaTotal.toFixed(2)}\n25% agregado al Pastor: $${porcion.toFixed(2)}`);
         cargarPastor();
     } catch (e) {
         alert(e.message);
@@ -660,19 +996,19 @@ window.cerrarSemana = async () => {
 
 window.abrirModalLiquidacion = async () => {
     const { data: c } = await db.from('cuenta_pastor').select('saldo_acumulado').eq('id', 1).single();
-    const saldo = parseFloat(c.saldo_acumulado);
+    const saldo = round2Caf(c ? c.saldo_acumulado : 0);
 
     let montoVal = prompt(`Saldo actual del Pastor: $${saldo.toFixed(2)}\n¿Cuánto dinero se le va a abonar/entregar al pastor?`);
     if (!montoVal) return;
     montoVal = montoVal.replace(',', '.');
-    const monto = parseFloat(montoVal);
+    const monto = round2Caf(parseFloat(montoVal));
 
     if (isNaN(monto) || monto <= 0) return alert('Monto inválido.');
-    if (monto > saldo) return alert('No puedes retirar más de lo que tiene acumulado.');
+    if (monto > saldo + 0.005) return alert('No puedes retirar más de lo que tiene acumulado.');
 
     try {
         const userEmail = currentUser && currentUser.email ? currentUser.email : 'Usuario';
-        await db.from('cuenta_pastor').update({ saldo_acumulado: saldo - monto }).eq('id', 1);
+        await db.from('cuenta_pastor').update({ saldo_acumulado: round2Caf(saldo - monto) }).eq('id', 1);
         await db.from('historial_pastor').insert([{ monto: monto, concepto: 'Liquidación de porcentaje', usuario: userEmail }]);
         alert('✅ Pago al pastor registrado.');
         cargarPastor();
@@ -682,24 +1018,32 @@ window.abrirModalLiquidacion = async () => {
 };
 
 // ==========================================
-// 9. LIBRO MAYOR CAFETÍN
+// 9. LIBRO MAYOR CAFETÍN (FILTROS, RESUMEN Y EXCEL)
 // ==========================================
+let cafetinMovimientosData = [];
+
 async function cargarHistorialGeneral() {
     try {
-        const { data: abonos } = await db.from('historial_deudores').select('*');
-        const { data: egresos } = await db.from('movimientos_caja').select('*');
+        const [{ data: abonos }, { data: egresos }] = await Promise.all([
+            db.from('historial_deudores').select('*'),
+            db.from('movimientos_caja').select('*')
+        ]);
 
-        let movimientos = [];
+        const movimientos = [];
 
         if (abonos) {
             abonos.forEach(a => {
+                const metodoLbl = etiquetaBolsilloCafetin(a.metodo_pago);
+                const det = a.metodo_pago === 'BANCO'
+                    ? `${metodoLbl} | Ref: ${a.referencia || '-'} | Bs: ${a.monto_bs || 0}`
+                    : metodoLbl;
                 movimientos.push({
                     fecha: new Date(a.fecha),
-                    monto: parseFloat(a.monto),
+                    monto: round2Caf(a.monto),
                     tipo: 'INGRESO',
                     descripcion: `Abono de Deuda - ${a.deudor_nombre}`,
-                    detalles: a.metodo_pago === 'BANCO' ? `Pago Móvil / Efvo Bs | Ref: ${a.referencia} | Bs: ${a.monto_bs}` : `Efectivo ($)`,
-                    usuario: a.usuario
+                    detalles: det,
+                    usuario: a.usuario || 'Desconocido'
                 });
             });
         }
@@ -708,42 +1052,117 @@ async function cargarHistorialGeneral() {
             egresos.forEach(e => {
                 movimientos.push({
                     fecha: new Date(e.fecha),
-                    monto: parseFloat(e.monto),
+                    monto: round2Caf(e.monto),
                     tipo: 'EGRESO',
-                    descripcion: `Egreso de Caja (${e.bolsillo}) - ${e.concepto}`,
-                    detalles: `Salida de dinero registrada`,
-                    usuario: e.usuario
+                    descripcion: `Egreso de Caja (${etiquetaBolsilloCafetin(e.bolsillo)}) - ${e.concepto}`,
+                    detalles: 'Salida de dinero registrada',
+                    usuario: e.usuario || 'Desconocido'
                 });
             });
         }
 
         movimientos.sort((a, b) => b.fecha - a.fecha);
-
-        const lista = document.getElementById('lista-historial-general');
-        lista.innerHTML = '';
-
-        if (movimientos.length === 0) {
-            lista.innerHTML = '<li class="historial-item" style="color:#94a3b8; text-align:center;">No hay movimientos registrados.</li>';
-            return;
-        }
-
-        movimientos.forEach(m => {
-            const esIngreso = m.tipo === 'INGRESO';
-            const color = esIngreso ? '#4ade80' : '#f87171';
-            const signo = esIngreso ? '+' : '-';
-            const usuarioStr = m.usuario ? m.usuario.split('@')[0] : 'Desconocido';
-
-            lista.innerHTML += `
-                <li class="historial-item" style="border-left-color: ${color};">
-                    <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
-                        <span style="color:#94a3b8; font-size:0.8rem;">${m.fecha.toLocaleString()}</span>
-                        <b style="color:${color};">${signo}$${m.monto.toFixed(2)}</b>
-                    </div>
-                    <div style="color:#fff; font-size:1rem; margin-bottom: 5px;">${m.descripcion}</div>
-                    <div style="color:#cbd5e1; font-size:0.85rem;">${m.detalles}<br><small style="color:#64748b;">Operado por: ${usuarioStr}</small></div>
-                </li>`;
-        });
+        cafetinMovimientosData = movimientos;
+        renderHistorialGeneralCafetin();
     } catch (e) {
         console.error('Error cargando historial general', e);
     }
 }
+
+function obtenerHistorialCafetinFiltrado() {
+    const q = (document.getElementById('hist-cafetin-buscar')?.value || '').trim().toLowerCase();
+    const tipo = document.getElementById('hist-cafetin-tipo')?.value || 'TODOS';
+    const periodo = document.getElementById('hist-cafetin-periodo')?.value || '30';
+
+    let fechaCorte = null;
+    if (periodo === '7' || periodo === '30') {
+        fechaCorte = new Date();
+        fechaCorte.setDate(fechaCorte.getDate() - parseInt(periodo));
+    }
+
+    return cafetinMovimientosData.filter(m => {
+        if (tipo !== 'TODOS' && m.tipo !== tipo) return false;
+        if (fechaCorte && m.fecha < fechaCorte) return false;
+        if (!q) return true;
+        return (m.descripcion || '').toLowerCase().includes(q)
+            || (m.detalles || '').toLowerCase().includes(q)
+            || (m.usuario || '').toLowerCase().includes(q);
+    });
+}
+
+window.renderHistorialGeneralCafetin = () => {
+    const lista = document.getElementById('lista-historial-general');
+    if (!lista) return;
+    lista.innerHTML = '';
+
+    const filtrados = obtenerHistorialCafetinFiltrado();
+
+    let totIng = 0;
+    let totEgr = 0;
+    filtrados.forEach(m => {
+        if (m.tipo === 'INGRESO') totIng += m.monto;
+        else totEgr += m.monto;
+    });
+
+    const elIng = document.getElementById('hist-cafetin-tot-ing');
+    const elEgr = document.getElementById('hist-cafetin-tot-egr');
+    const elCnt = document.getElementById('hist-cafetin-count');
+    if (elIng) elIng.innerText = round2Caf(totIng).toFixed(2);
+    if (elEgr) elEgr.innerText = round2Caf(totEgr).toFixed(2);
+    if (elCnt) elCnt.innerText = filtrados.length;
+
+    if (filtrados.length === 0) {
+        lista.innerHTML = '<li class="historial-item" style="color:#94a3b8; text-align:center;">No hay movimientos para ese filtro.</li>';
+        return;
+    }
+
+    filtrados.slice(0, 150).forEach(m => {
+        const esIngreso = m.tipo === 'INGRESO';
+        const color = esIngreso ? '#4ade80' : '#f87171';
+        const signo = esIngreso ? '+' : '-';
+        const usuarioStr = m.usuario ? m.usuario.split('@')[0] : 'Desconocido';
+
+        lista.innerHTML += `
+            <li class="historial-item" style="border-left-color: ${color};">
+                <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                    <span style="color:#94a3b8; font-size:0.8rem;">${m.fecha.toLocaleString('es-VE')}</span>
+                    <b style="color:${color};">${signo}$${m.monto.toFixed(2)}</b>
+                </div>
+                <div style="color:#fff; font-size:1rem; margin-bottom: 5px;">${escHtmlCaf(m.descripcion)}</div>
+                <div style="color:#cbd5e1; font-size:0.85rem;">${escHtmlCaf(m.detalles)}<br><small style="color:#64748b;">Operado por: ${escHtmlCaf(usuarioStr)}</small></div>
+            </li>`;
+    });
+};
+
+window.exportarLibroMayorCafetinExcel = () => {
+    const filtrados = obtenerHistorialCafetinFiltrado();
+    if (filtrados.length === 0) return alert('No hay registros para exportar.');
+
+    const csvCellCaf = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const filas = [
+        ['LIBRO MAYOR CAFETIN'],
+        [],
+        ['Fecha', 'Tipo', 'Monto ($)', 'Descripción', 'Detalles', 'Usuario']
+    ];
+    filtrados.forEach(m => {
+        filas.push([
+            m.fecha.toLocaleString('es-VE'),
+            m.tipo,
+            (m.tipo === 'EGRESO' ? '-' : '') + m.monto.toFixed(2),
+            m.descripcion,
+            m.detalles,
+            m.usuario
+        ]);
+    });
+
+    const contenido = '\uFEFF' + filas.map(r => r.map(csvCellCaf).join(';')).join('\r\n');
+    const blob = new Blob([contenido], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Libro_Mayor_Cafetin_' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
