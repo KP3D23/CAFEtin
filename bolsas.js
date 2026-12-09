@@ -1,5 +1,9 @@
 /* =========================================================
    MODULO EXCLUSIVO: SISTEMA DE BOLSAS (ROL 'BOLSAS')
+   - Sin caja automatica (saldos manuales en Por Cobrar/Saldos)
+   - Consolidacion contable en USDT con soporte BCV / USDT
+   - Tarifa Divisa (+5% USDT) bloqueada solo para Carlos Alberto
+   - Soporte de facturas historicas, guardado masivo e historial
    ========================================================= */
 
 let bolsasInventario = [];
@@ -9,57 +13,35 @@ let bolsasPorCobrarExterno = [];
 let bolsasFacturasPendientes = [];
 let bolsasTodasFacturas = [];
 let bolsasTodosMovimientos = [];
+let bolsasTodosAbonos = [];
 let bolsasCortesHistorial = [];
 let bolsasClientesEspeciales = [];
 
-let saldoCajaActualBolsas = 0;
 let tasaUsdtActual = 1090;
 let tasaBcvActual = 922;
 let tarifaActivaBolsas = 'NORMAL';
 let vistaGananciasActual = 'cierre';
+let periodoResumenActual = 'semana';
+let subtabHistorialBolsas = 'facturas';
+
 let bAbonoClienteActual = '';
 let bAbonoMaxActual = 0;
+let bAbonoMonedaActual = 'BCV';
+
+let bAbonoProvIdActual = null;
+let bAbonoProvNombreActual = '';
+let bAbonoProvMaxActual = 0;
+let bAbonoProvMonedaActual = 'USDT';
+
+let bEditCuentaTipo = '';
+let bEditCuentaId = null;
+
+const dirtyInventoryIds = new Set();
+const tablasSinColumnaMoneda = {};
 
 /* =========================================================
-   1. INICIALIZACION Y NAVEGACION
+   0. UTILIDADES GENERALES Y MONEDA (BCV / USDT)
    ========================================================= */
-window.iniciarModuloBolsas = function () {
-    mostrarPanelBolsas('b-dashboard');
-    cargarTodoBolsas();
-};
-
-window.mostrarPanelBolsas = function (panelId) {
-    document.querySelectorAll('.b-panel').forEach(function (p) {
-        p.style.display = 'none';
-    });
-    const target = document.getElementById(panelId);
-    if (target) {
-        target.style.display = 'block';
-    }
-
-    document.querySelectorAll('#nav-bolsas .btn-sec').forEach(function (btn) {
-        btn.classList.remove('active');
-    });
-    const activeBtn = document.getElementById('btn-nav-' + panelId);
-    if (activeBtn) {
-        activeBtn.classList.add('active');
-    }
-};
-
-window.cargarTodoBolsas = async function () {
-    await cargarConfigCajaBolsas();
-    await Promise.all([
-        cargarInventarioBolsas(),
-        cargarPorCobrarExterno(),
-        cargarProveedoresBolsas(),
-        cargarDeudoresBolsas(),
-        cargarClientesEspeciales()
-    ]);
-    recalcularCapitalBolsas();
-    await cargarCortesInventario();
-    await cargarDashboardBolsas();
-};
-
 function escHtml(str) {
     if (str === null || str === undefined) return '';
     return String(str)
@@ -81,6 +63,107 @@ function round2(n) {
     return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+function hoyLocalYYYYMMDD() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+}
+
+function esCarlosAlberto(nombre) {
+    return (nombre || '').trim().toLowerCase() === 'carlos alberto';
+}
+
+function convertirAUsdt(monto, moneda) {
+    const m = parseNum(monto);
+    if (moneda === 'USDT') return round2(m);
+    const ratio = (tasaUsdtActual > 0) ? (tasaBcvActual / tasaUsdtActual) : 1;
+    return round2(m * ratio);
+}
+
+function convertirDesdeUsdt(montoUsdt, monedaDestino) {
+    const m = parseNum(montoUsdt);
+    if (monedaDestino === 'USDT') return round2(m);
+    const ratio = (tasaBcvActual > 0) ? (tasaUsdtActual / tasaBcvActual) : 1;
+    return round2(m * ratio);
+}
+
+function badgeMonedaHtml(moneda) {
+    if (moneda === 'USDT') {
+        return '<span class="badge-moneda badge-usdt">USDT</span>';
+    }
+    return '<span class="badge-moneda badge-bcv">BCV</span>';
+}
+
+function extraerInfoMoneda(texto, columnaMoneda, defecto) {
+    const raw = String(texto || '').trim();
+    const tieneTagBcv = /\s*\[BCV\]$/i.test(raw);
+    const tieneTagUsdt = /\s*\[USDT\]$/i.test(raw);
+    const textoLimpio = raw.replace(/\s*\[(BCV|USDT)\]$/i, '').trim();
+
+    let moneda = defecto || 'USDT';
+    if (columnaMoneda === 'USDT' || columnaMoneda === 'BCV') {
+        moneda = columnaMoneda;
+    } else if (tieneTagBcv) {
+        moneda = 'BCV';
+    } else if (tieneTagUsdt) {
+        moneda = 'USDT';
+    }
+    return { textoLimpio: textoLimpio, moneda: moneda };
+}
+
+function obtenerMonedaFactura(fac) {
+    if (fac && (fac.moneda === 'USDT' || fac.moneda === 'BCV')) {
+        return fac.moneda;
+    }
+    const prod = String((fac && fac.productos) || '');
+    if (prod.indexOf('[Divisa') !== -1 || prod.indexOf('[USDT]') !== -1) {
+        return 'USDT';
+    }
+    return 'BCV';
+}
+
+function esErrorColumnaMoneda(error) {
+    if (!error) return false;
+    const msg = String(error.message || '') + ' ' + String(error.details || '');
+    return error.code === 'PGRST204' || msg.toLowerCase().indexOf('moneda') !== -1;
+}
+
+async function dbInsertConMoneda(tabla, payload, campoTexto, moneda, omitirTagFallback) {
+    if (!tablasSinColumnaMoneda[tabla]) {
+        const conMoneda = Object.assign({}, payload, { moneda: moneda });
+        const res = await db.from(tabla).insert([conMoneda]);
+        if (!res.error) return res;
+        if (!esErrorColumnaMoneda(res.error)) return res;
+        tablasSinColumnaMoneda[tabla] = true;
+    }
+
+    const fallbackPayload = Object.assign({}, payload);
+    if (!omitirTagFallback && campoTexto && fallbackPayload[campoTexto]) {
+        const limpio = String(fallbackPayload[campoTexto]).replace(/\s*\[(BCV|USDT)\]$/i, '').trim();
+        fallbackPayload[campoTexto] = limpio + ' [' + moneda + ']';
+    }
+    return await db.from(tabla).insert([fallbackPayload]);
+}
+
+async function dbUpdateConMoneda(tabla, id, payload, campoTexto, moneda, omitirTagFallback) {
+    if (!tablasSinColumnaMoneda[tabla]) {
+        const conMoneda = Object.assign({}, payload, { moneda: moneda });
+        const res = await db.from(tabla).update(conMoneda).eq('id', id);
+        if (!res.error) return res;
+        if (!esErrorColumnaMoneda(res.error)) return res;
+        tablasSinColumnaMoneda[tabla] = true;
+    }
+
+    const fallbackPayload = Object.assign({}, payload);
+    if (!omitirTagFallback && campoTexto && fallbackPayload[campoTexto]) {
+        const limpio = String(fallbackPayload[campoTexto]).replace(/\s*\[(BCV|USDT)\]$/i, '').trim();
+        fallbackPayload[campoTexto] = limpio + ' [' + moneda + ']';
+    }
+    return await db.from(tabla).update(fallbackPayload).eq('id', id);
+}
+
 function formatearMillaresYPaquetes(cantMillares) {
     const m = round2(cantMillares);
     const paq = Math.round(m * 10);
@@ -90,14 +173,86 @@ function formatearMillaresYPaquetes(cantMillares) {
     return m + ' millares (' + paq + ' paq.)';
 }
 
-async function cargarConfigCajaBolsas() {
+function setBtnLoading(btnId, loading, textoCargando) {
+    const btn = typeof btnId === 'string' ? document.getElementById(btnId) : btnId;
+    if (!btn) return;
+    if (loading) {
+        if (!btn.dataset.origText) btn.dataset.origText = btn.innerText;
+        btn.disabled = true;
+        if (textoCargando) btn.innerText = textoCargando;
+    } else {
+        btn.disabled = false;
+        if (btn.dataset.origText) {
+            btn.innerText = btn.dataset.origText;
+            delete btn.dataset.origText;
+        }
+    }
+}
+
+/* =========================================================
+   1. INICIALIZACION Y NAVEGACION
+   ========================================================= */
+window.iniciarModuloBolsas = function () {
+    inicializarFechaPosBolsas();
+    mostrarPanelBolsas('b-dashboard');
+    cargarTodoBolsas();
+};
+
+function inicializarFechaPosBolsas() {
+    const elFecha = document.getElementById('b-pos-fecha');
+    if (elFecha && !elFecha.value) {
+        elFecha.value = hoyLocalYYYYMMDD();
+    }
+}
+
+window.mostrarPanelBolsas = function (panelId) {
+    document.querySelectorAll('.b-panel').forEach(function (p) {
+        p.style.display = 'none';
+    });
+    const target = document.getElementById(panelId);
+    if (target) {
+        target.style.display = 'block';
+    }
+
+    document.querySelectorAll('#nav-bolsas .btn-sec').forEach(function (btn) {
+        btn.classList.remove('active');
+    });
+    const activeBtn = document.getElementById('btn-nav-' + panelId);
+    if (activeBtn) {
+        activeBtn.classList.add('active');
+    }
+
+    if (panelId === 'b-pos') {
+        inicializarFechaPosBolsas();
+        actualizarEstadoBotonDivisa();
+    }
+    if (panelId === 'b-historial') {
+        renderHistorialBolsas();
+    }
+};
+
+window.cargarTodoBolsas = async function () {
+    await cargarConfigTasasBolsas();
+    await Promise.all([
+        cargarInventarioBolsas(),
+        cargarPorCobrarExterno(),
+        cargarProveedoresBolsas(),
+        cargarDeudoresBolsas(),
+        cargarClientesEspeciales()
+    ]);
+    recalcularCapitalBolsas(false);
+    await cargarCortesInventario();
+    await cargarDashboardBolsas();
+    renderHistorialBolsas();
+};
+
+async function cargarConfigTasasBolsas() {
     try {
-        const res = await db.from('bolsas_caja').select('*').eq('id', 1).maybeSingle();
-        const caja = res.data;
-        if (caja) {
-            saldoCajaActualBolsas = parseNum(caja.saldo);
-            tasaUsdtActual = parseNum(caja.tasa_usdt) || 1090;
-            tasaBcvActual = parseNum(caja.tasa_bcv) || 922;
+        const res = await db.from('bolsas_caja').select('tasa_usdt, tasa_bcv').eq('id', 1).maybeSingle();
+        const cfg = res.data;
+        if (cfg) {
+            tasaUsdtActual = parseNum(cfg.tasa_usdt) || 1090;
+            tasaBcvActual = parseNum(cfg.tasa_bcv) || 922;
             const elUsdt = document.getElementById('b-tasa-usdt');
             const elBcv = document.getElementById('b-tasa-bcv');
             if (elUsdt) elUsdt.value = tasaUsdtActual;
@@ -109,16 +264,146 @@ async function cargarConfigCajaBolsas() {
 }
 
 /* =========================================================
-   2. DASHBOARD SEMANAL, MOVIMIENTOS Y GANANCIAS
+   2. DASHBOARD SEMANAL, MOVIMIENTOS Y GANANCIAS (USDT)
    ========================================================= */
 window.toggleDrawerBolsas = function () {
     const drawer = document.getElementById('b-dash-drawer');
-    if (drawer) drawer.classList.toggle('open');
+    if (drawer) {
+        drawer.classList.toggle('open');
+        const elFechaMov = document.getElementById('b-mov-fecha');
+        if (elFechaMov && !elFechaMov.value) elFechaMov.value = hoyLocalYYYYMMDD();
+        toggleTipoMovimientoBolsas();
+    }
 };
+
+window.toggleTipoMovimientoBolsas = function () {
+    const tipoEl = document.getElementById('b-mov-tipo');
+    const conceptoEl = document.getElementById('b-mov-concepto');
+    const provSelEl = document.getElementById('b-mov-proveedor-select');
+    if (!tipoEl || !conceptoEl || !provSelEl) return;
+
+    if (tipoEl.value === 'PAGO_PROVEEDOR') {
+        conceptoEl.style.display = 'none';
+        provSelEl.style.display = 'block';
+        poblarSelectProveedoresMovimiento();
+    } else {
+        conceptoEl.style.display = 'block';
+        provSelEl.style.display = 'none';
+    }
+};
+
+function poblarSelectProveedoresMovimiento() {
+    const sel = document.getElementById('b-mov-proveedor-select');
+    if (!sel) return;
+    sel.innerHTML = '';
+
+    if (bolsasProveedores.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.innerText = 'No hay proveedores registrados';
+        sel.appendChild(opt);
+        return;
+    }
+
+    const opt0 = document.createElement('option');
+    opt0.value = '';
+    opt0.innerText = 'Selecciona un proveedor...';
+    sel.appendChild(opt0);
+
+    bolsasProveedores.forEach(function (p) {
+        const info = extraerInfoMoneda(p.nombre, p.moneda, 'USDT');
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.innerText = info.textoLimpio + ' (Deuda: $' + parseNum(p.deuda).toFixed(2) + ' ' + info.moneda + ')';
+        sel.appendChild(opt);
+    });
+}
+
+window.cambiarPeriodoResumenBolsas = function (periodo) {
+    periodoResumenActual = periodo;
+    ['semana', 'mes', 'anio'].forEach(function (p) {
+        const btn = document.getElementById('btn-res-' + p);
+        if (btn) {
+            btn.style.background = (p === periodo) ? '#38bdf8' : '#334155';
+            btn.style.color = (p === periodo) ? '#0f172a' : '#f8fafc';
+        }
+    });
+    renderResumenPeriodoDashboard();
+};
+
+function renderResumenPeriodoDashboard() {
+    const ahora = new Date();
+    let fechaInicio = new Date(ahora);
+    let titulo = '';
+    let sufijo = '';
+
+    if (periodoResumenActual === 'semana') {
+        fechaInicio.setDate(ahora.getDate() - 7);
+        titulo = 'RESUMEN DE ESTA SEMANA (Últimos 7 días · USDT)';
+        sufijo = 'Semana';
+    } else if (periodoResumenActual === 'mes') {
+        fechaInicio = new Date(ahora.getFullYear(), ahora.getMonth(), 1);
+        const nombresMes = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+        titulo = 'RESUMEN DEL MES (' + nombresMes[ahora.getMonth()] + ' ' + ahora.getFullYear() + ' · USDT)';
+        sufijo = 'Mes';
+    } else {
+        fechaInicio = new Date(ahora.getFullYear(), 0, 1);
+        titulo = 'RESUMEN DEL AÑO ' + ahora.getFullYear() + ' (USDT)';
+        sufijo = 'Año';
+    }
+
+    const elTit = document.getElementById('b-resumen-titulo');
+    const elLblV = document.getElementById('b-lbl-res-ventas');
+    const elLblC = document.getElementById('b-lbl-res-compras');
+    const elLblG = document.getElementById('b-lbl-res-gastos');
+    if (elTit) elTit.innerText = titulo;
+    if (elLblV) elLblV.innerText = 'Ventas ' + sufijo + ' (USDT)';
+    if (elLblC) elLblC.innerText = 'Compras ' + sufijo + ' (USDT)';
+    if (elLblG) elLblG.innerText = 'Gastos ' + sufijo + ' (USDT)';
+
+    let totalVentasUsdt = 0;
+    let ventasBcv = 0;
+    let ventasDivisa = 0;
+    bolsasTodasFacturas.forEach(function (v) {
+        if (new Date(v.fecha) >= fechaInicio) {
+            const mon = obtenerMonedaFactura(v);
+            const tot = parseNum(v.total_original);
+            totalVentasUsdt = round2(totalVentasUsdt + convertirAUsdt(tot, mon));
+            if (mon === 'USDT') ventasDivisa = round2(ventasDivisa + tot);
+            else ventasBcv = round2(ventasBcv + tot);
+        }
+    });
+
+    const elSemVentas = document.getElementById('b-sem-ventas');
+    const elSemDetalle = document.getElementById('b-sem-ventas-detalle');
+    if (elSemVentas) elSemVentas.innerText = totalVentasUsdt.toFixed(2);
+    if (elSemDetalle) {
+        const partes = [];
+        if (ventasBcv > 0) partes.push('$' + ventasBcv.toFixed(2) + ' BCV');
+        if (ventasDivisa > 0) partes.push('$' + ventasDivisa.toFixed(2) + ' USDT');
+        elSemDetalle.innerText = partes.length > 0 ? partes.join(' + ') : ('Sin ventas en este período');
+    }
+
+    let totalCompras = 0;
+    let totalGastos = 0;
+    bolsasTodosMovimientos.forEach(function (m) {
+        if (new Date(m.fecha) >= fechaInicio) {
+            const info = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            const montoUsdt = convertirAUsdt(m.monto, info.moneda);
+            if (m.tipo === 'COMPRA') totalCompras = round2(totalCompras + montoUsdt);
+            if (m.tipo === 'GASTO') totalGastos = round2(totalGastos + montoUsdt);
+        }
+    });
+
+    const elSemCompras = document.getElementById('b-sem-compras');
+    const elSemGastos = document.getElementById('b-sem-gastos');
+    if (elSemCompras) elSemCompras.innerText = totalCompras.toFixed(2);
+    if (elSemGastos) elSemGastos.innerText = totalGastos.toFixed(2);
+}
 
 window.cambiarVistaGanancias = function (vista) {
     vistaGananciasActual = vista;
-    ['cierre', 'semanal', 'mensual'].forEach(function (v) {
+    ['cierre', 'semanal', 'mensual', 'anual'].forEach(function (v) {
         const btn = document.getElementById('btn-gan-' + v);
         if (btn) {
             btn.style.background = (v === vista) ? '#38bdf8' : '#334155';
@@ -130,50 +415,23 @@ window.cambiarVistaGanancias = function (vista) {
 
 async function cargarDashboardBolsas() {
     try {
-        const elCaja = document.getElementById('b-dash-caja');
-        if (elCaja) elCaja.innerText = saldoCajaActualBolsas.toFixed(2);
-
         const resultados = await Promise.all([
             db.from('bolsas_facturas').select('*').order('fecha', { ascending: false }),
-            db.from('bolsas_movimientos').select('*').order('fecha', { ascending: false })
+            db.from('bolsas_movimientos').select('*').order('fecha', { ascending: false }),
+            db.from('bolsas_abonos').select('*').order('fecha', { ascending: false })
         ]);
 
         bolsasTodasFacturas = resultados[0].data || [];
         bolsasTodosMovimientos = resultados[1].data || [];
+        bolsasTodosAbonos = resultados[2].data || [];
 
-        const hace7Dias = new Date();
-        hace7Dias.setDate(hace7Dias.getDate() - 7);
-
-        let totalVentasSem = 0;
-        bolsasTodasFacturas.forEach(function (v) {
-            if (new Date(v.fecha) >= hace7Dias) {
-                totalVentasSem = round2(totalVentasSem + parseNum(v.total_original));
-            }
-        });
-        const elSemVentas = document.getElementById('b-sem-ventas');
-        if (elSemVentas) elSemVentas.innerText = totalVentasSem.toFixed(2);
-
-        let totalComprasSem = 0;
-        let totalGastosSem = 0;
-        bolsasTodosMovimientos.forEach(function (m) {
-            if (new Date(m.fecha) >= hace7Dias) {
-                const monto = parseNum(m.monto);
-                if (m.tipo === 'COMPRA') totalComprasSem = round2(totalComprasSem + monto);
-                if (m.tipo === 'GASTO') totalGastosSem = round2(totalGastosSem + monto);
-            }
-        });
-
-        const elSemCompras = document.getElementById('b-sem-compras');
-        const elSemGastos = document.getElementById('b-sem-gastos');
-        if (elSemCompras) elSemCompras.innerText = totalComprasSem.toFixed(2);
-        if (elSemGastos) elSemGastos.innerText = totalGastosSem.toFixed(2);
-
+        renderResumenPeriodoDashboard();
         renderGananciasDashboard();
 
         const cont = document.getElementById('b-lista-movimientos');
         if (!cont) return;
         cont.innerHTML = '';
-        const ultMovs = bolsasTodosMovimientos.slice(0, 25);
+        const ultMovs = bolsasTodosMovimientos.slice(0, 15);
 
         if (ultMovs.length === 0) {
             cont.innerHTML = '<p style="color:#94a3b8; text-align:center;">Sin movimientos registrados a&uacute;n.</p>';
@@ -182,6 +440,12 @@ async function cargarDashboardBolsas() {
 
         ultMovs.forEach(function (m) {
             const fechaStr = new Date(m.fecha).toLocaleDateString('es-VE');
+            const info = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            const montoOrig = parseNum(m.monto);
+            const equivHtml = info.moneda === 'BCV'
+                ? '<small style="display:block; color:#94a3b8; font-size:0.76rem;">&approx; $' + convertirAUsdt(montoOrig, 'BCV').toFixed(2) + ' USDT</small>'
+                : '';
+
             let badgeColor = '#f87171';
             let etiqueta = 'GASTO';
             if (m.tipo === 'COMPRA') { badgeColor = '#facc15'; etiqueta = 'COMPRA'; }
@@ -190,10 +454,15 @@ async function cargarDashboardBolsas() {
             cont.innerHTML +=
                 '<div class="historial-item" style="border-left-color: ' + badgeColor + '; display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
                     '<div>' +
-                        '<small style="color:' + badgeColor + '; font-weight:bold;">' + etiqueta + '</small> &middot; <small style="color:#94a3b8;">' + fechaStr + '</small><br>' +
-                        '<strong style="color:#fff;">' + escHtml(m.concepto) + '</strong>' +
+                        '<small style="color:' + badgeColor + '; font-weight:bold;">' + etiqueta + '</small> &middot; ' +
+                        '<small style="color:#94a3b8;">' + fechaStr + '</small> ' +
+                        badgeMonedaHtml(info.moneda) + '<br>' +
+                        '<strong style="color:#fff;">' + escHtml(info.textoLimpio) + '</strong>' +
                     '</div>' +
-                    '<b style="color:#f87171; font-size:1.1rem;">-$' + parseNum(m.monto).toFixed(2) + '</b>' +
+                    '<div style="text-align:right; white-space:nowrap;">' +
+                        '<b style="color:#f87171; font-size:1.08rem;">-$' + montoOrig.toFixed(2) + '</b>' +
+                        equivHtml +
+                    '</div>' +
                 '</div>';
         });
     } catch (e) {
@@ -215,7 +484,8 @@ function renderGananciasDashboard() {
     });
     bolsasTodosMovimientos.forEach(function (m) {
         if (m.tipo === 'GASTO' && new Date(m.fecha) > fechaCorte) {
-            gastosEnCurso = round2(gastosEnCurso + parseNum(m.monto));
+            const info = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            gastosEnCurso = round2(gastosEnCurso + convertirAUsdt(m.monto, info.moneda));
         }
     });
 
@@ -249,10 +519,10 @@ function renderGananciasDashboard() {
                 '<div class="historial-item" style="border-left-color: ' + colorGan + '; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
                     '<div>' +
                         '<strong style="color:#38bdf8;">Cierre ' + fechaStr + '</strong><br>' +
-                        '<small style="color:#94a3b8;">Capital al cierre: $' + parseNum(c.capital_total).toFixed(2) + ' ' + detalleCap + '</small>' +
+                        '<small style="color:#94a3b8;">Capital al cierre: $' + parseNum(c.capital_total).toFixed(2) + ' USDT ' + detalleCap + '</small>' +
                     '</div>' +
                     '<div style="text-align:right;">' +
-                        '<small style="color:#94a3b8; display:block;">Ganancia Neta</small>' +
+                        '<small style="color:#94a3b8; display:block;">Ganancia Neta (USDT)</small>' +
                         '<strong style="font-size:1.15rem; color:' + colorGan + ';">$' + ganOp.toFixed(2) + '</strong>' +
                     '</div>' +
                 '</div>';
@@ -277,16 +547,18 @@ function renderGananciasDashboard() {
 
         bolsasTodasFacturas.forEach(function (f) {
             const info = getClaveSemana(f.fecha);
-            if (!semanas[info.key]) semanas[info.key] = { key: info.key, label: info.label, ventas: 0, ganBruta: 0, gastos: 0 };
-            semanas[info.key].ventas = round2(semanas[info.key].ventas + parseNum(f.total_original));
+            if (!semanas[info.key]) semanas[info.key] = { key: info.key, label: info.label, ventasUsdt: 0, ganBruta: 0, gastos: 0 };
+            const mon = obtenerMonedaFactura(f);
+            semanas[info.key].ventasUsdt = round2(semanas[info.key].ventasUsdt + convertirAUsdt(f.total_original, mon));
             semanas[info.key].ganBruta = round2(semanas[info.key].ganBruta + parseNum(f.ganancia));
         });
 
         bolsasTodosMovimientos.forEach(function (m) {
             if (m.tipo === 'GASTO') {
                 const info = getClaveSemana(m.fecha);
-                if (!semanas[info.key]) semanas[info.key] = { key: info.key, label: info.label, ventas: 0, ganBruta: 0, gastos: 0 };
-                semanas[info.key].gastos = round2(semanas[info.key].gastos + parseNum(m.monto));
+                if (!semanas[info.key]) semanas[info.key] = { key: info.key, label: info.label, ventasUsdt: 0, ganBruta: 0, gastos: 0 };
+                const minfo = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+                semanas[info.key].gastos = round2(semanas[info.key].gastos + convertirAUsdt(m.monto, minfo.moneda));
             }
         });
 
@@ -303,10 +575,10 @@ function renderGananciasDashboard() {
                 '<div class="historial-item" style="border-left-color: ' + colorNeta + '; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
                     '<div>' +
                         '<strong style="color:#fff;">Semana ' + s.label + '</strong><br>' +
-                        '<small style="color:#94a3b8;">Vendido: $' + s.ventas.toFixed(2) + ' | Gan. Ventas: $' + s.ganBruta.toFixed(2) + ' | Gastos: -$' + s.gastos.toFixed(2) + '</small>' +
+                        '<small style="color:#94a3b8;">Vendido: $' + s.ventasUsdt.toFixed(2) + ' USDT | Gan. Ventas: $' + s.ganBruta.toFixed(2) + ' | Gastos: -$' + s.gastos.toFixed(2) + '</small>' +
                     '</div>' +
                     '<div style="text-align:right;">' +
-                        '<small style="color:#94a3b8; display:block;">Ganancia Neta</small>' +
+                        '<small style="color:#94a3b8; display:block;">Ganancia Neta (USDT)</small>' +
                         '<strong style="font-size:1.15rem; color:' + colorNeta + ';">$' + neta.toFixed(2) + '</strong>' +
                     '</div>' +
                 '</div>';
@@ -327,16 +599,18 @@ function renderGananciasDashboard() {
 
         bolsasTodasFacturas.forEach(function (f) {
             const info = getClaveMes(f.fecha);
-            if (!meses[info.key]) meses[info.key] = { key: info.key, label: info.label, ventas: 0, ganBruta: 0, gastos: 0 };
-            meses[info.key].ventas = round2(meses[info.key].ventas + parseNum(f.total_original));
+            if (!meses[info.key]) meses[info.key] = { key: info.key, label: info.label, ventasUsdt: 0, ganBruta: 0, gastos: 0 };
+            const mon = obtenerMonedaFactura(f);
+            meses[info.key].ventasUsdt = round2(meses[info.key].ventasUsdt + convertirAUsdt(f.total_original, mon));
             meses[info.key].ganBruta = round2(meses[info.key].ganBruta + parseNum(f.ganancia));
         });
 
         bolsasTodosMovimientos.forEach(function (m) {
             if (m.tipo === 'GASTO') {
                 const info = getClaveMes(m.fecha);
-                if (!meses[info.key]) meses[info.key] = { key: info.key, label: info.label, ventas: 0, ganBruta: 0, gastos: 0 };
-                meses[info.key].gastos = round2(meses[info.key].gastos + parseNum(m.monto));
+                if (!meses[info.key]) meses[info.key] = { key: info.key, label: info.label, ventasUsdt: 0, ganBruta: 0, gastos: 0 };
+                const minfo = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+                meses[info.key].gastos = round2(meses[info.key].gastos + convertirAUsdt(m.monto, minfo.moneda));
             }
         });
 
@@ -353,10 +627,54 @@ function renderGananciasDashboard() {
                 '<div class="historial-item" style="border-left-color: ' + colorNeta + '; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
                     '<div>' +
                         '<strong style="color:#facc15;">' + m.label + '</strong><br>' +
-                        '<small style="color:#94a3b8;">Vendido: $' + m.ventas.toFixed(2) + ' | Gan. Ventas: $' + m.ganBruta.toFixed(2) + ' | Gastos: -$' + m.gastos.toFixed(2) + '</small>' +
+                        '<small style="color:#94a3b8;">Vendido: $' + m.ventasUsdt.toFixed(2) + ' USDT | Gan. Ventas: $' + m.ganBruta.toFixed(2) + ' | Gastos: -$' + m.gastos.toFixed(2) + '</small>' +
                     '</div>' +
                     '<div style="text-align:right;">' +
-                        '<small style="color:#94a3b8; display:block;">Ganancia Neta</small>' +
+                        '<small style="color:#94a3b8; display:block;">Ganancia Neta (USDT)</small>' +
+                        '<strong style="font-size:1.15rem; color:' + colorNeta + ';">$' + neta.toFixed(2) + '</strong>' +
+                    '</div>' +
+                '</div>';
+        });
+        return;
+    }
+
+    if (vistaGananciasActual === 'anual') {
+        const anios = {};
+
+        bolsasTodasFacturas.forEach(function (f) {
+            const y = String(new Date(f.fecha).getFullYear());
+            if (!anios[y]) anios[y] = { key: y, ventasUsdt: 0, ganBruta: 0, gastos: 0, compras: 0 };
+            const mon = obtenerMonedaFactura(f);
+            anios[y].ventasUsdt = round2(anios[y].ventasUsdt + convertirAUsdt(f.total_original, mon));
+            anios[y].ganBruta = round2(anios[y].ganBruta + parseNum(f.ganancia));
+        });
+
+        bolsasTodosMovimientos.forEach(function (m) {
+            const y = String(new Date(m.fecha).getFullYear());
+            if (!anios[y]) anios[y] = { key: y, ventasUsdt: 0, ganBruta: 0, gastos: 0, compras: 0 };
+            const minfo = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            const mUsdt = convertirAUsdt(m.monto, minfo.moneda);
+            if (m.tipo === 'GASTO') anios[y].gastos = round2(anios[y].gastos + mUsdt);
+            if (m.tipo === 'COMPRA') anios[y].compras = round2(anios[y].compras + mUsdt);
+        });
+
+        const listaAnios = Object.values(anios).sort(function (a, b) { return b.key.localeCompare(a.key); });
+        if (listaAnios.length === 0) {
+            cont.innerHTML = '<p style="color:#94a3b8; font-size:0.9rem;">No hay registros anuales a&uacute;n.</p>';
+            return;
+        }
+
+        listaAnios.forEach(function (a) {
+            const neta = round2(a.ganBruta - a.gastos);
+            const colorNeta = neta >= 0 ? '#4ade80' : '#f87171';
+            cont.innerHTML +=
+                '<div class="historial-item" style="border-left-color: ' + colorNeta + '; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+                    '<div>' +
+                        '<strong style="color:#38bdf8;">A&ntilde;o ' + a.key + '</strong><br>' +
+                        '<small style="color:#94a3b8;">Vendido: $' + a.ventasUsdt.toFixed(2) + ' | Compras: $' + a.compras.toFixed(2) + ' | Gastos: -$' + a.gastos.toFixed(2) + '</small>' +
+                    '</div>' +
+                    '<div style="text-align:right;">' +
+                        '<small style="color:#94a3b8; display:block;">Ganancia Neta (USDT)</small>' +
                         '<strong style="font-size:1.15rem; color:' + colorNeta + ';">$' + neta.toFixed(2) + '</strong>' +
                     '</div>' +
                 '</div>';
@@ -366,43 +684,57 @@ function renderGananciasDashboard() {
 
 window.registrarMovimientoBolsas = async function () {
     const tipo = document.getElementById('b-mov-tipo').value;
-    const concepto = document.getElementById('b-mov-concepto').value.trim();
     const monto = parseNum(document.getElementById('b-mov-monto').value);
+    const moneda = document.getElementById('b-mov-moneda') ? document.getElementById('b-mov-moneda').value : 'USDT';
+    const fechaInput = document.getElementById('b-mov-fecha') ? document.getElementById('b-mov-fecha').value : '';
+
+    let concepto = '';
+    let provSeleccionado = null;
+
+    if (tipo === 'PAGO_PROVEEDOR') {
+        const provId = document.getElementById('b-mov-proveedor-select').value;
+        if (!provId) return alert('Selecciona un proveedor de la lista.');
+        provSeleccionado = bolsasProveedores.find(function (p) { return String(p.id) === String(provId); });
+        if (!provSeleccionado) return alert('Proveedor no encontrado.');
+        const pInfo = extraerInfoMoneda(provSeleccionado.nombre, provSeleccionado.moneda, 'USDT');
+        concepto = 'Abono a ' + pInfo.textoLimpio;
+    } else {
+        concepto = document.getElementById('b-mov-concepto').value.trim();
+    }
 
     if (!concepto || monto <= 0) {
         return alert('Ingresa un concepto y un monto v\u00e1lido mayor a 0.');
     }
 
+    setBtnLoading('btn-guardar-mov-bolsas', true, 'Guardando...');
     try {
-        const resCaja = await db.from('bolsas_caja').select('saldo').eq('id', 1).single();
-        if (resCaja.error) throw resCaja.error;
-        const saldoActual = resCaja.data ? parseNum(resCaja.data.saldo) : 0;
-
-        if (monto > saldoActual) {
-            if (!confirm('El monto ($' + monto.toFixed(2) + ') es mayor al saldo en caja ($' + saldoActual.toFixed(2) + '). Deseas registrarlo igual?')) {
-                return;
-            }
+        const payloadMov = { tipo: tipo, concepto: concepto, monto: monto };
+        if (fechaInput && fechaInput !== hoyLocalYYYYMMDD()) {
+            payloadMov.fecha = fechaInput + 'T12:00:00';
         }
 
-        const nuevoSaldo = round2(saldoActual - monto);
-        const resUpd = await db.from('bolsas_caja').update({ saldo: nuevoSaldo }).eq('id', 1);
-        if (resUpd.error) throw resUpd.error;
-
-        const resMov = await db.from('bolsas_movimientos').insert([{ tipo: tipo, concepto: concepto, monto: monto }]);
+        const resMov = await dbInsertConMoneda(
+            'bolsas_movimientos',
+            payloadMov,
+            'concepto',
+            moneda,
+            false
+        );
         if (resMov.error) throw resMov.error;
 
-        if (tipo === 'PAGO_PROVEEDOR') {
+        if (tipo === 'PAGO_PROVEEDOR' && provSeleccionado) {
+            const pInfo = extraerInfoMoneda(provSeleccionado.nombre, provSeleccionado.moneda, 'USDT');
+            let descuentoEnMonedaProv = monto;
+            if (moneda !== pInfo.moneda) {
+                const enUsdt = convertirAUsdt(monto, moneda);
+                descuentoEnMonedaProv = convertirDesdeUsdt(enUsdt, pInfo.moneda);
+            }
+            const nuevaDeudaProv = Math.max(0, round2(parseNum(provSeleccionado.deuda) - descuentoEnMonedaProv));
             const resProv = await db
                 .from('bolsas_proveedores')
-                .select('*')
-                .ilike('nombre', '%' + concepto + '%')
-                .limit(1)
-                .maybeSingle();
-
-            if (resProv.data) {
-                const nuevaDeudaProv = Math.max(0, round2(parseNum(resProv.data.deuda) - monto));
-                await db.from('bolsas_proveedores').update({ deuda: nuevaDeudaProv, updated_at: new Date().toISOString() }).eq('id', resProv.data.id);
-            }
+                .update({ deuda: nuevaDeudaProv, updated_at: new Date().toISOString() })
+                .eq('id', provSeleccionado.id);
+            if (resProv.error) throw resProv.error;
         }
 
         document.getElementById('b-mov-concepto').value = '';
@@ -411,12 +743,23 @@ window.registrarMovimientoBolsas = async function () {
         await cargarTodoBolsas();
     } catch (e) {
         alert('Error al guardar movimiento: ' + e.message);
+    } finally {
+        setBtnLoading('btn-guardar-mov-bolsas', false);
     }
 };
 
 /* =========================================================
-   3. PUNTO DE VENTA (NORMAL / ESPECIAL / DIVISA +5%)
+   3. PUNTO DE VENTA (NORMAL / ESPECIAL / DIVISA EXCLUSIVO CARLOS ALBERTO)
    ========================================================= */
+function esFacturaHistorica() {
+    const chk = document.getElementById('b-pos-historica');
+    return Boolean(chk && chk.checked);
+}
+
+window.toggleFacturaHistoricaBolsas = function () {
+    filtrarCatalogoBolsas();
+};
+
 function obtenerPrecioProductoSegunTarifa(prod) {
     if (tarifaActivaBolsas === 'DIVISA') {
         const costoUsdt = parseNum(prod.costo);
@@ -430,8 +773,32 @@ function obtenerPrecioProductoSegunTarifa(prod) {
     return parseNum(prod.precio_venta);
 }
 
+function actualizarEstadoBotonDivisa() {
+    const inputCli = document.getElementById('b-pos-cliente');
+    const btnDiv = document.getElementById('btn-tarifa-divisa');
+    if (!btnDiv) return;
+
+    const esCarlos = esCarlosAlberto(inputCli ? inputCli.value : '');
+    if (esCarlos) {
+        btnDiv.classList.remove('btn-locked');
+        btnDiv.innerText = '💵 Divisa +5% (USDT)';
+    } else {
+        btnDiv.classList.add('btn-locked');
+        btnDiv.innerText = '🔒 Divisa +5% (Carlos A.)';
+    }
+}
+
 window.cambiarTarifaBolsas = function (tarifa) {
+    const inputCli = document.getElementById('b-pos-cliente');
+    const nombreCliente = inputCli ? inputCli.value : '';
+
+    if (tarifa === 'DIVISA' && !esCarlosAlberto(nombreCliente)) {
+        alert('La tarifa Divisa (+5% USDT) es exclusiva de Carlos Alberto.\nEscribe "Carlos Alberto" en el campo Cliente para activarla.');
+        return;
+    }
+
     tarifaActivaBolsas = tarifa;
+    actualizarEstadoBotonDivisa();
 
     const btnNorm = document.getElementById('btn-tarifa-normal');
     const btnEsp = document.getElementById('btn-tarifa-especial');
@@ -450,7 +817,7 @@ window.cambiarTarifaBolsas = function (tarifa) {
     }
 
     if (lblTot) {
-        lblTot.innerText = (tarifa === 'DIVISA') ? 'TOTAL (DIVISA +5%):' : 'TOTAL (BCV):';
+        lblTot.innerText = (tarifa === 'DIVISA') ? 'TOTAL (USDT · Divisa +5%):' : 'TOTAL (BCV):';
     }
 
     bolsasCarrito.forEach(function (item) {
@@ -465,10 +832,10 @@ window.cambiarTarifaBolsas = function (tarifa) {
 };
 
 window.verificarClienteEspecialAuto = function (nombreEscrito) {
+    actualizarEstadoBotonDivisa();
     const limpio = (nombreEscrito || '').trim().toLowerCase();
-    if (!limpio) return;
 
-    if (limpio === 'carlos alberto') {
+    if (esCarlosAlberto(limpio)) {
         if (tarifaActivaBolsas !== 'DIVISA') cambiarTarifaBolsas('DIVISA');
         return;
     }
@@ -476,6 +843,12 @@ window.verificarClienteEspecialAuto = function (nombreEscrito) {
     const esEspecial = bolsasClientesEspeciales.some(function (c) {
         return c.nombre.trim().toLowerCase() === limpio;
     });
+
+    if (tarifaActivaBolsas === 'DIVISA') {
+        cambiarTarifaBolsas(esEspecial ? 'ESPECIAL' : 'NORMAL');
+        return;
+    }
+
     if (esEspecial && tarifaActivaBolsas === 'NORMAL') {
         cambiarTarifaBolsas('ESPECIAL');
     }
@@ -486,12 +859,13 @@ function renderCatalogoBolsas(lista) {
     if (!cont) return;
     cont.innerHTML = '';
 
+    const historica = esFacturaHistorica();
     const disponibles = (lista || []).filter(function (p) {
-        return parseNum(p.cantidad) > 0;
+        return historica || parseNum(p.cantidad) > 0;
     });
 
     if (disponibles.length === 0) {
-        cont.innerHTML = '<p style="color:#94a3b8; grid-column:1/-1; text-align:center; padding:20px;">No hay bolsas con existencia. Agr&eacute;galas en Inventario.</p>';
+        cont.innerHTML = '<p style="color:#94a3b8; grid-column:1/-1; text-align:center; padding:20px;">No hay bolsas con existencia. Agr&eacute;galas en Inventario o marca "Factura hist&oacute;rica".</p>';
         return;
     }
 
@@ -512,13 +886,18 @@ function renderCatalogoBolsas(lista) {
         }
 
         const precioMostrar = obtenerPrecioProductoSegunTarifa(p);
+        const stockActual = parseNum(p.cantidad);
+        const stockLabel = historica
+            ? ('Stock: ' + stockActual + ' M (Hist.)')
+            : ('Hay: ' + stockActual + ' M');
+
         const tile = document.createElement('div');
         tile.className = 'prod-tile';
         tile.innerHTML =
             '<div class="p-name">' + escHtml(p.nombre) + '</div>' +
             '<div>' +
                 '<div class="p-price" style="color:' + colorPrecio + ';">$' + precioMostrar.toFixed(2) + '</div>' +
-                '<div class="p-stock">Hay: ' + parseNum(p.cantidad) + ' M</div>' +
+                '<div class="p-stock">' + stockLabel + '</div>' +
             '</div>';
         tile.onclick = function () {
             agregarAlCarritoBolsas(p.id);
@@ -540,20 +919,26 @@ function agregarAlCarritoBolsas(id) {
     const prod = bolsasInventario.find(function (p) { return p.id === id; });
     if (!prod) return;
 
+    const historica = esFacturaHistorica();
     const stockMax = parseNum(prod.cantidad);
     const existente = bolsasCarrito.find(function (item) { return item.id === id; });
     const precioActual = obtenerPrecioProductoSegunTarifa(prod);
 
     if (existente) {
-        const paso = (existente.cantidad + 1 <= stockMax) ? 1 : 0.1;
-        if (round2(existente.cantidad + paso) > stockMax) {
-            return alert('Solo quedan ' + stockMax + ' millares de "' + prod.nombre + '".');
+        if (historica) {
+            existente.cantidad = round2(existente.cantidad + 1);
+            existente.precio = precioActual;
+        } else {
+            const paso = (existente.cantidad + 1 <= stockMax) ? 1 : 0.1;
+            if (round2(existente.cantidad + paso) > stockMax) {
+                return alert('Solo quedan ' + stockMax + ' millares de "' + prod.nombre + '".');
+            }
+            existente.cantidad = round2(existente.cantidad + paso);
+            existente.precio = precioActual;
         }
-        existente.cantidad = round2(existente.cantidad + paso);
-        existente.precio = precioActual;
     } else {
-        if (stockMax <= 0) return alert('Producto agotado.');
-        const inicial = stockMax >= 1 ? 1 : (stockMax >= 0.5 ? 0.5 : stockMax);
+        if (!historica && stockMax <= 0) return alert('Producto agotado.');
+        const inicial = historica ? 1 : (stockMax >= 1 ? 1 : (stockMax >= 0.5 ? 0.5 : stockMax));
         bolsasCarrito.push({
             id: prod.id,
             nombre: prod.nombre,
@@ -570,10 +955,11 @@ window.sumarUnidadBolsas = function (index, delta) {
     const item = bolsasCarrito[index];
     if (!item) return;
 
+    const historica = esFacturaHistorica();
     const nueva = round2(item.cantidad + delta);
     if (nueva <= 0) {
         bolsasCarrito.splice(index, 1);
-    } else if (nueva > item.stock) {
+    } else if (!historica && nueva > item.stock) {
         return alert('Solo hay ' + item.stock + ' millares disponibles de ' + item.nombre + '.');
     } else {
         item.cantidad = nueva;
@@ -585,10 +971,11 @@ window.editarCantManualBolsas = function (index, valor) {
     const item = bolsasCarrito[index];
     if (!item) return;
 
+    const historica = esFacturaHistorica();
     const nueva = round2(parseNum(valor));
     if (nueva <= 0) {
         bolsasCarrito.splice(index, 1);
-    } else if (nueva > item.stock) {
+    } else if (!historica && nueva > item.stock) {
         alert('Solo hay ' + item.stock + ' millares disponibles.');
         item.cantidad = item.stock;
     } else {
@@ -657,6 +1044,12 @@ window.procesarVentaBolsas = async function () {
     let cliente = document.getElementById('b-pos-cliente').value.trim();
     const bsRef = parseNum(document.getElementById('b-pos-bs').value);
     const notaRef = document.getElementById('b-pos-nota').value.trim();
+    const fechaInput = document.getElementById('b-pos-fecha') ? document.getElementById('b-pos-fecha').value : '';
+    const historica = esFacturaHistorica();
+
+    if (tarifaActivaBolsas === 'DIVISA' && !esCarlosAlberto(cliente)) {
+        return alert('Bloqueado: La tarifa Divisa (+5% USDT) solo puede facturarse a Carlos Alberto.');
+    }
 
     if (metodo === 'CREDITO' && !cliente) {
         return alert('Para ventas a cr\u00e9dito debes escribir el nombre del cliente.');
@@ -667,13 +1060,15 @@ window.procesarVentaBolsas = async function () {
     let totalGananciaUsdt = 0;
     const resumenProductos = [];
     const ratioBcvAUsdt = (tasaUsdtActual > 0) ? (tasaBcvActual / tasaUsdtActual) : 1;
+    const monedaFactura = (tarifaActivaBolsas === 'DIVISA') ? 'USDT' : 'BCV';
 
+    setBtnLoading('btn-procesar-venta-bolsas', true, 'Guardando factura...');
     try {
         for (let i = 0; i < bolsasCarrito.length; i++) {
             const item = bolsasCarrito[i];
             const sub = round2(item.precio * item.cantidad);
             const costoSubUsdt = item.costo * item.cantidad;
-            const ventaEquivUsdt = (tarifaActivaBolsas === 'DIVISA') ? sub : (sub * ratioBcvAUsdt);
+            const ventaEquivUsdt = (monedaFactura === 'USDT') ? sub : (sub * ratioBcvAUsdt);
 
             totalVenta = round2(totalVenta + sub);
             totalGananciaUsdt = round2(totalGananciaUsdt + (ventaEquivUsdt - costoSubUsdt));
@@ -681,18 +1076,20 @@ window.procesarVentaBolsas = async function () {
             const paq = Math.round(item.cantidad * 10);
             resumenProductos.push(item.cantidad + 'M (' + paq + 'p) ' + item.nombre);
 
-            const resProd = await db
-                .from('bolsas_inventario')
-                .select('cantidad')
-                .eq('id', item.id)
-                .single();
-
-            if (resProd.data) {
-                const nuevaCant = Math.max(0, round2(parseNum(resProd.data.cantidad) - item.cantidad));
-                await db
+            if (!historica) {
+                const resProd = await db
                     .from('bolsas_inventario')
-                    .update({ cantidad: nuevaCant, updated_at: new Date().toISOString() })
-                    .eq('id', item.id);
+                    .select('cantidad')
+                    .eq('id', item.id)
+                    .single();
+
+                if (resProd.data) {
+                    const nuevaCant = Math.max(0, round2(parseNum(resProd.data.cantidad) - item.cantidad));
+                    await db
+                        .from('bolsas_inventario')
+                        .update({ cantidad: nuevaCant, updated_at: new Date().toISOString() })
+                        .eq('id', item.id);
+                }
             }
         }
 
@@ -700,8 +1097,9 @@ window.procesarVentaBolsas = async function () {
         let etiquetaTarifa = '';
         if (tarifaActivaBolsas === 'ESPECIAL') etiquetaTarifa = ' [Esp.]';
         if (tarifaActivaBolsas === 'DIVISA') etiquetaTarifa = ' [Divisa +5%]';
+        if (historica) etiquetaTarifa += ' [Hist.]';
 
-        const resFac = await db.from('bolsas_facturas').insert([{
+        const payloadFactura = {
             cliente: cliente,
             productos: resumenProductos.join(', ') + etiquetaTarifa,
             total_original: totalVenta,
@@ -711,36 +1109,49 @@ window.procesarVentaBolsas = async function () {
             monto_bs_ref: bsRef,
             nota_ref: notaRef || null,
             pagada: !esCredito
-        }]);
-        if (resFac.error) throw resFac.error;
+        };
 
-        if (!esCredito) {
-            const resCaja = await db.from('bolsas_caja').select('saldo').eq('id', 1).single();
-            const saldoActual = resCaja.data ? parseNum(resCaja.data.saldo) : 0;
-            await db.from('bolsas_caja').update({ saldo: round2(saldoActual + totalVenta) }).eq('id', 1);
+        if (fechaInput && fechaInput !== hoyLocalYYYYMMDD()) {
+            payloadFactura.fecha = fechaInput + 'T12:00:00';
         }
 
+        const resFac = await dbInsertConMoneda(
+            'bolsas_facturas',
+            payloadFactura,
+            'productos',
+            monedaFactura,
+            true
+        );
+        if (resFac.error) throw resFac.error;
+
+        const msgInv = historica ? '\n(Sin descontar inventario actual)' : '';
         alert(esCredito
-            ? ('Factura a cr\u00e9dito cargada a ' + cliente + ' por $' + totalVenta.toFixed(2) + '.')
-            : ('Venta cobrada por $' + totalVenta.toFixed(2) + ' y sumada a Caja.')
+            ? ('Factura a cr\u00e9dito cargada a ' + cliente + ' por $' + totalVenta.toFixed(2) + ' ' + monedaFactura + '.' + msgInv)
+            : ('Venta pagada registrada por $' + totalVenta.toFixed(2) + ' ' + monedaFactura + '.' + msgInv)
         );
 
         bolsasCarrito = [];
-        cambiarTarifaBolsas('NORMAL');
         document.getElementById('b-pos-cliente').value = '';
         document.getElementById('b-pos-bs').value = '';
         document.getElementById('b-pos-nota').value = '';
+        const chkHist = document.getElementById('b-pos-historica');
+        if (chkHist) chkHist.checked = false;
+        const elFecha = document.getElementById('b-pos-fecha');
+        if (elFecha) elFecha.value = hoyLocalYYYYMMDD();
 
+        cambiarTarifaBolsas('NORMAL');
         await cargarTodoBolsas();
     } catch (e) {
         alert('Error al guardar la venta: ' + e.message);
+    } finally {
+        setBtnLoading('btn-procesar-venta-bolsas', false);
     }
 };
 
 /* =========================================================
-   4. INVENTARIO (ORDEN EXCEL) + POR COBRAR + POR PAGAR
+   4. INVENTARIO (GUARDADO MASIVO) + POR COBRAR + POR PAGAR
    ========================================================= */
-window.actualizarTasasYPrecios = async function () {
+window.actualizarTasasBolsas = async function () {
     const nuevaUsdt = parseNum(document.getElementById('b-tasa-usdt').value);
     const nuevaBcv = parseNum(document.getElementById('b-tasa-bcv').value);
 
@@ -748,10 +1159,7 @@ window.actualizarTasasYPrecios = async function () {
         return alert('Ingresa tasas v\u00e1lidas mayores a 0.');
     }
 
-    if (!confirm('Actualizar tasas a USDT=' + nuevaUsdt + ' / BCV=' + nuevaBcv + ' y recalcular todos los precios de venta?')) {
-        return;
-    }
-
+    setBtnLoading('btn-guardar-tasas-bolsas', true, 'Guardando...');
     try {
         const resCaja = await db.from('bolsas_caja').update({
             tasa_usdt: nuevaUsdt,
@@ -759,27 +1167,20 @@ window.actualizarTasasYPrecios = async function () {
         }).eq('id', 1);
         if (resCaja.error) throw resCaja.error;
 
-        const ratio = nuevaUsdt / nuevaBcv;
+        tasaUsdtActual = nuevaUsdt;
+        tasaBcvActual = nuevaBcv;
 
-        for (let i = 0; i < bolsasInventario.length; i++) {
-            const p = bolsasInventario[i];
-            const costoUsdt = parseNum(p.costo);
-            if (costoUsdt <= 0) continue;
-            const costoBcv = costoUsdt * ratio;
-            const nuevoNormal = round2(costoBcv * 2);
-            const nuevoEspecial = round2(costoBcv * 1.65);
+        recalcularCapitalBolsas(dirtyInventoryIds.size > 0);
+        renderPorCobrarExterno();
+        renderProveedoresBolsas();
+        renderResumenPeriodoDashboard();
+        renderGananciasDashboard();
 
-            await db.from('bolsas_inventario').update({
-                precio_venta: nuevoNormal,
-                precio_especial: nuevoEspecial,
-                updated_at: new Date().toISOString()
-            }).eq('id', p.id);
-        }
-
-        alert('Tasas y precios actualizados correctamente.');
-        await cargarTodoBolsas();
+        alert('Tasas guardadas (USDT=' + nuevaUsdt + ' / BCV=' + nuevaBcv + ').\nTus precios de venta no fueron modificados.');
     } catch (e) {
-        alert('Error actualizando tasas: ' + e.message);
+        alert('Error guardando tasas: ' + e.message);
+    } finally {
+        setBtnLoading('btn-guardar-tasas-bolsas', false);
     }
 };
 
@@ -792,10 +1193,29 @@ async function cargarInventarioBolsas() {
             .order('nombre', { ascending: true });
 
         bolsasInventario = res.data || [];
+        dirtyInventoryIds.clear();
+        actualizarBotonGuardarTodosInv();
         renderTablaInventarioBolsas();
         renderCatalogoBolsas(bolsasInventario);
     } catch (e) {
         console.error('Error cargando inventario bolsas:', e);
+    }
+}
+
+function actualizarBotonGuardarTodosInv() {
+    const btn = document.getElementById('btn-guardar-todos-inv');
+    if (!btn) return;
+    const n = dirtyInventoryIds.size;
+    if (n > 0) {
+        btn.disabled = false;
+        btn.style.background = '#4ade80';
+        btn.style.color = '#0f172a';
+        btn.innerText = '💾 Guardar Cambios (' + n + ')';
+    } else {
+        btn.disabled = true;
+        btn.style.background = '#334155';
+        btn.style.color = '#94a3b8';
+        btn.innerText = '💾 Sin cambios';
     }
 }
 
@@ -805,7 +1225,7 @@ function renderTablaInventarioBolsas() {
     tbody.innerHTML = '';
 
     if (bolsasInventario.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:16px;">No hay productos. Presiona "+ Producto".</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">No hay productos. Presiona "+ Producto".</td></tr>';
         return;
     }
 
@@ -817,7 +1237,8 @@ function renderTablaInventarioBolsas() {
             catActual = cat;
             const trCat = document.createElement('tr');
             trCat.className = 'inv-cat-row';
-            trCat.innerHTML = '<td colspan="7">' + escHtml(cat) + '</td>';
+            trCat.dataset.cat = cat;
+            trCat.innerHTML = '<td colspan="6">' + escHtml(cat) + '</td>';
             tbody.appendChild(trCat);
         }
 
@@ -829,70 +1250,61 @@ function renderTablaInventarioBolsas() {
 
         const tr = document.createElement('tr');
         tr.dataset.id = p.id;
+        tr.dataset.cat = cat;
         tr.innerHTML =
-            '<td><input type="text" class="inv-edit-nombre" value="' + escHtml(p.nombre) + '"></td>' +
+            '<td><input type="text" class="inv-edit-nombre" value="' + escHtml(p.nombre) + '" oninput="marcarFilaDirtyInventario(this)"></td>' +
             '<td><input type="number" step="0.01" class="inv-edit-costo" value="' + costo + '" oninput="recalcularFilaInventario(this)"></td>' +
-            '<td><input type="number" step="0.01" class="inv-edit-venta" value="' + venta + '"></td>' +
-            '<td><input type="number" step="0.01" class="inv-edit-especial" value="' + especial + '"></td>' +
+            '<td><input type="number" step="0.01" class="inv-edit-venta" value="' + venta + '" oninput="marcarFilaDirtyInventario(this)"></td>' +
+            '<td><input type="number" step="0.01" class="inv-edit-especial" value="' + especial + '" oninput="marcarFilaDirtyInventario(this)"></td>' +
             '<td><input type="number" step="0.1" class="inv-edit-cant" value="' + cant + '" oninput="recalcularFilaInventario(this)"></td>' +
-            '<td><strong class="inv-row-total" style="color:#38bdf8;">$' + total.toFixed(2) + '</strong></td>' +
-            '<td style="white-space:nowrap;">' +
-                '<button class="btn-save-row" style="background:#4ade80; color:#0f172a; padding:7px 9px; margin-right:3px;" title="Guardar">OK</button>' +
-                '<button class="btn-del-row" style="background:#ef4444; color:#fff; padding:7px 9px;" title="Eliminar">X</button>' +
-            '</td>';
-
-        tr.querySelector('.btn-save-row').onclick = function () {
-            guardarFilaInventario(p.id, this);
-        };
-        tr.querySelector('.btn-del-row').onclick = function () {
-            eliminarFilaInventario(p.id, p.nombre);
-        };
+            '<td><strong class="inv-row-total" style="color:#38bdf8;">$' + total.toFixed(2) + '</strong></td>';
 
         tbody.appendChild(tr);
     });
+
+    filtrarTablaInventarioBolsas();
 }
+
+window.filtrarTablaInventarioBolsas = function () {
+    const input = document.getElementById('b-inv-buscar');
+    const q = (input ? input.value : '').trim().toLowerCase();
+    const tbody = document.getElementById('b-tabla-inventario');
+    if (!tbody) return;
+
+    const filasProd = tbody.querySelectorAll('tr[data-id]');
+    const catsVisibles = new Set();
+
+    filasProd.forEach(function (tr) {
+        const nombreInput = tr.querySelector('.inv-edit-nombre');
+        const nombre = (nombreInput ? nombreInput.value : '').toLowerCase();
+        const cat = (tr.dataset.cat || '').toLowerCase();
+        const visible = !q || nombre.indexOf(q) !== -1 || cat.indexOf(q) !== -1;
+        tr.style.display = visible ? '' : 'none';
+        if (visible) catsVisibles.add(tr.dataset.cat || '');
+    });
+
+    tbody.querySelectorAll('tr.inv-cat-row').forEach(function (trCat) {
+        trCat.style.display = (!q || catsVisibles.has(trCat.dataset.cat || '')) ? '' : 'none';
+    });
+};
+
+window.marcarFilaDirtyInventario = function (inputEl) {
+    const tr = inputEl.closest('tr');
+    if (!tr || !tr.dataset.id) return;
+    tr.classList.add('inv-row-dirty');
+    dirtyInventoryIds.add(String(tr.dataset.id));
+    actualizarBotonGuardarTodosInv();
+};
 
 window.recalcularFilaInventario = function (inputEl) {
     const tr = inputEl.closest('tr');
     if (!tr) return;
+    marcarFilaDirtyInventario(inputEl);
     const costo = parseNum(tr.querySelector('.inv-edit-costo').value);
     const cant = parseNum(tr.querySelector('.inv-edit-cant').value);
     const total = round2(costo * cant);
     tr.querySelector('.inv-row-total').innerText = '$' + total.toFixed(2);
     recalcularCapitalBolsas(true);
-};
-
-window.agregarFilaInventarioBolsas = async function () {
-    const nombre = prompt('Nombre de la bolsa / producto:');
-    if (!nombre || !nombre.trim()) return;
-
-    const costo = parseNum(prompt('Costo por millar en USDT ($):', '0'));
-    const ratio = (tasaBcvActual > 0) ? (tasaUsdtActual / tasaBcvActual) : 1;
-    const ventaSugerida = round2(costo * ratio * 2);
-    const espSugerida = round2(costo * ratio * 1.65);
-
-    const venta = parseNum(prompt('Precio Normal por millar BCV ($):', ventaSugerida.toFixed(2)));
-    const especial = parseNum(prompt('Precio Especial por millar BCV ($):', espSugerida.toFixed(2)));
-    const cantidad = parseNum(prompt('Existencia en millares (ej. 10.5):', '0'));
-    const maxOrden = bolsasInventario.reduce(function (m, p) {
-        return Math.max(m, parseInt(p.orden) || 0);
-    }, 0);
-
-    try {
-        const res = await db.from('bolsas_inventario').insert([{
-            orden: maxOrden + 1,
-            categoria: 'ASEO, PAPEL Y VARIOS',
-            nombre: nombre.trim(),
-            costo: costo,
-            precio_venta: venta,
-            precio_especial: especial,
-            cantidad: cantidad
-        }]);
-        if (res.error) throw res.error;
-        await cargarTodoBolsas();
-    } catch (e) {
-        alert('Error agregando producto: ' + e.message);
-    }
 };
 
 window.guardarFilaInventario = async function (id, btnEl) {
@@ -905,6 +1317,7 @@ window.guardarFilaInventario = async function (id, btnEl) {
 
     if (!nombre) return alert('El nombre no puede quedar vac\u00edo.');
 
+    setBtnLoading(btnEl, true, '...');
     try {
         const res = await db.from('bolsas_inventario').update({
             nombre: nombre,
@@ -916,26 +1329,194 @@ window.guardarFilaInventario = async function (id, btnEl) {
         }).eq('id', id);
         if (res.error) throw res.error;
 
-        btnEl.innerText = 'Listo';
-        setTimeout(function () { btnEl.innerText = 'OK'; }, 1200);
-        await cargarTodoBolsas();
+        const itemMem = bolsasInventario.find(function (p) { return String(p.id) === String(id); });
+        if (itemMem) {
+            itemMem.nombre = nombre;
+            itemMem.costo = costo;
+            itemMem.precio_venta = precio_venta;
+            itemMem.precio_especial = precio_especial;
+            itemMem.cantidad = cantidad;
+        }
+
+        tr.classList.remove('inv-row-dirty');
+        dirtyInventoryIds.delete(String(id));
+        actualizarBotonGuardarTodosInv();
+        recalcularCapitalBolsas(true);
+        filtrarCatalogoBolsas();
+
+        setBtnLoading(btnEl, false);
+        btnEl.innerText = '✓';
+        setTimeout(function () { btnEl.innerText = 'OK'; }, 1000);
     } catch (e) {
+        setBtnLoading(btnEl, false);
         alert('Error guardando fila: ' + e.message);
     }
 };
 
-window.eliminarFilaInventario = async function (id, nombre) {
-    if (!confirm('Eliminar "' + nombre + '" del inventario?')) return;
+window.guardarTodosCambiosInventario = async function () {
+    if (dirtyInventoryIds.size === 0) return;
+
+    const btn = document.getElementById('btn-guardar-todos-inv');
+    if (btn) btn.disabled = true;
+
+    const ids = Array.from(dirtyInventoryIds);
+    let guardados = 0;
+
     try {
-        const res = await db.from('bolsas_inventario').delete().eq('id', id);
-        if (res.error) throw res.error;
+        for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const tr = document.querySelector('#b-tabla-inventario tr[data-id="' + id + '"]');
+            if (!tr) continue;
+
+            const nombre = tr.querySelector('.inv-edit-nombre').value.trim();
+            if (!nombre) continue;
+
+            const costo = parseNum(tr.querySelector('.inv-edit-costo').value);
+            const precio_venta = parseNum(tr.querySelector('.inv-edit-venta').value);
+            const precio_especial = parseNum(tr.querySelector('.inv-edit-especial').value);
+            const cantidad = parseNum(tr.querySelector('.inv-edit-cant').value);
+
+            const res = await db.from('bolsas_inventario').update({
+                nombre: nombre,
+                costo: costo,
+                precio_venta: precio_venta,
+                precio_especial: precio_especial,
+                cantidad: cantidad,
+                updated_at: new Date().toISOString()
+            }).eq('id', id);
+            if (res.error) throw res.error;
+
+            tr.classList.remove('inv-row-dirty');
+            dirtyInventoryIds.delete(id);
+            guardados++;
+        }
+
+        actualizarBotonGuardarTodosInv();
+        alert('Se guardaron ' + guardados + ' producto(s) correctamente.');
         await cargarTodoBolsas();
     } catch (e) {
-        alert('Error eliminando producto: ' + e.message);
+        alert('Error guardando cambios masivos: ' + e.message);
+    } finally {
+        if (btn) btn.disabled = false;
     }
 };
 
-/* Cuadro POR COBRAR externo */
+window.abrirModalNuevoProductoBolsas = function () {
+    const dl = document.getElementById('b-categorias-dl');
+    if (dl) {
+        dl.innerHTML = '';
+        const cats = new Set();
+        bolsasInventario.forEach(function (p) {
+            if (p.categoria) cats.add(p.categoria);
+        });
+        if (cats.size === 0) cats.add('ASEO, PAPEL Y VARIOS');
+        Array.from(cats).sort().forEach(function (c) {
+            const opt = document.createElement('option');
+            opt.value = c;
+            dl.appendChild(opt);
+        });
+    }
+
+    document.getElementById('b-new-nombre').value = '';
+    document.getElementById('b-new-categoria').value = '';
+    document.getElementById('b-new-costo').value = '0';
+    document.getElementById('b-new-cant').value = '0';
+    document.getElementById('b-new-venta').value = '0';
+    document.getElementById('b-new-especial').value = '0';
+    abrirModal('modal-nuevo-prod-bolsas');
+};
+
+window.recalcularSugeridosNuevoProd = function () {
+    const costo = parseNum(document.getElementById('b-new-costo').value);
+    const ratio = (tasaBcvActual > 0) ? (tasaUsdtActual / tasaBcvActual) : 1;
+    document.getElementById('b-new-venta').value = round2(costo * ratio * 2).toFixed(2);
+    document.getElementById('b-new-especial').value = round2(costo * ratio * 1.65).toFixed(2);
+};
+
+window.crearProductoBolsas = async function () {
+    const nombre = document.getElementById('b-new-nombre').value.trim();
+    const categoria = (document.getElementById('b-new-categoria').value.trim() || 'GENERAL').toUpperCase();
+    const costo = parseNum(document.getElementById('b-new-costo').value);
+    const cantidad = parseNum(document.getElementById('b-new-cant').value);
+    const venta = parseNum(document.getElementById('b-new-venta').value);
+    const especial = parseNum(document.getElementById('b-new-especial').value);
+
+    if (!nombre) return alert('Escribe el nombre del producto.');
+
+    const maxOrden = bolsasInventario.reduce(function (m, p) {
+        return Math.max(m, parseInt(p.orden) || 0);
+    }, 0);
+
+    setBtnLoading('btn-crear-prod-bolsas', true, 'Guardando...');
+    try {
+        const res = await db.from('bolsas_inventario').insert([{
+            orden: maxOrden + 1,
+            categoria: categoria,
+            nombre: nombre,
+            costo: costo,
+            precio_venta: venta,
+            precio_especial: especial,
+            cantidad: cantidad
+        }]);
+        if (res.error) throw res.error;
+        cerrarModal('modal-nuevo-prod-bolsas');
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error agregando producto: ' + e.message);
+    } finally {
+        setBtnLoading('btn-crear-prod-bolsas', false);
+    }
+};
+
+window.abrirModalEliminarProductoBolsas = function () {
+    const sel = document.getElementById('b-del-prod-select');
+    if (!sel) return;
+    sel.innerHTML = '';
+
+    if (bolsasInventario.length === 0) {
+        return alert('No hay productos en el inventario.');
+    }
+
+    const opt0 = document.createElement('option');
+    opt0.value = '';
+    opt0.innerText = 'Selecciona un producto...';
+    sel.appendChild(opt0);
+
+    bolsasInventario.forEach(function (p) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.innerText = '[' + (p.categoria || 'GENERAL') + '] ' + p.nombre + ' (Stock: ' + parseNum(p.cantidad) + ' M)';
+        sel.appendChild(opt);
+    });
+
+    abrirModal('modal-eliminar-prod-bolsas');
+};
+
+window.confirmarEliminarProductoBolsas = async function () {
+    const sel = document.getElementById('b-del-prod-select');
+    const id = sel ? sel.value : '';
+    if (!id) return alert('Selecciona el producto que deseas eliminar.');
+
+    const prod = bolsasInventario.find(function (p) { return String(p.id) === String(id); });
+    const nombre = prod ? prod.nombre : 'este producto';
+
+    if (!confirm('¿Seguro que deseas ELIMINAR definitivamente "' + nombre + '" del inventario?')) return;
+
+    setBtnLoading('btn-confirmar-del-prod', true, 'Eliminando...');
+    try {
+        const res = await db.from('bolsas_inventario').delete().eq('id', id);
+        if (res.error) throw res.error;
+        dirtyInventoryIds.delete(String(id));
+        cerrarModal('modal-eliminar-prod-bolsas');
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error eliminando producto: ' + e.message);
+    } finally {
+        setBtnLoading('btn-confirmar-del-prod', false);
+    }
+};
+
+/* Cuadro POR COBRAR Y SALDOS (USDT / BCV) */
 async function cargarPorCobrarExterno() {
     try {
         const res = await db.from('bolsas_por_cobrar').select('*').order('concepto');
@@ -955,19 +1536,27 @@ function renderPorCobrarExterno() {
     cont.innerHTML = '';
 
     bolsasPorCobrarExterno.forEach(function (item) {
+        const info = extraerInfoMoneda(item.concepto, item.moneda, 'USDT');
         const monto = parseNum(item.monto);
+        const equivHtml = info.moneda === 'BCV'
+            ? '<small style="display:block; color:#94a3b8; font-size:0.74rem;">&approx; $' + convertirAUsdt(monto, 'BCV').toFixed(2) + ' USDT</small>'
+            : '';
+
         const row = document.createElement('div');
         row.className = 'side-ledger-row';
         row.innerHTML =
-            '<div><strong style="color:#fff;">' + escHtml(item.concepto) + '</strong></div>' +
-            '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<div>' +
+                '<strong style="color:#fff;">' + escHtml(info.textoLimpio) + '</strong> ' + badgeMonedaHtml(info.moneda) +
+                equivHtml +
+            '</div>' +
+            '<div style="display:flex; align-items:center; gap:6px; white-space:nowrap;">' +
                 '<b style="color:#4ade80;">$' + monto.toFixed(2) + '</b>' +
                 '<button class="btn-edit-pc" style="background:#334155; color:#fff; padding:5px 8px; font-size:0.82rem;">Edit</button>' +
                 '<button class="btn-del-pc" style="background:#ef4444; color:#fff; padding:5px 8px; font-size:0.82rem;">X</button>' +
             '</div>';
 
         row.querySelector('.btn-edit-pc').onclick = function () {
-            editarPorCobrarExterno(item.id, item.concepto, monto);
+            abrirModalEditarCuentaBolsas('POR_COBRAR', item.id, info.textoLimpio, monto, info.moneda);
         };
         row.querySelector('.btn-del-pc').onclick = function () {
             eliminarPorCobrarExterno(item.id);
@@ -980,13 +1569,20 @@ window.agregarPorCobrarExterno = async function () {
     const concepto = document.getElementById('b-pc-concepto').value.trim();
     const montoRaw = document.getElementById('b-pc-monto').value;
     const monto = parseNum(montoRaw);
+    const moneda = document.getElementById('b-pc-moneda') ? document.getElementById('b-pc-moneda').value : 'USDT';
 
     if (!concepto || montoRaw === '' || monto < 0) {
         return alert('Escribe el concepto y un monto v\u00e1lido.');
     }
 
     try {
-        const res = await db.from('bolsas_por_cobrar').insert([{ concepto: concepto, monto: monto }]);
+        const res = await dbInsertConMoneda(
+            'bolsas_por_cobrar',
+            { concepto: concepto, monto: monto },
+            'concepto',
+            moneda,
+            false
+        );
         if (res.error) throw res.error;
 
         document.getElementById('b-pc-concepto').value = '';
@@ -997,25 +1593,8 @@ window.agregarPorCobrarExterno = async function () {
     }
 };
 
-window.editarPorCobrarExterno = async function (id, concepto, montoActual) {
-    const nuevoVal = prompt('Actualizar monto por cobrar (' + concepto + '):', montoActual.toFixed(2));
-    if (nuevoVal === null) return;
-    const nuevoMonto = Math.max(0, parseNum(nuevoVal));
-
-    try {
-        const res = await db.from('bolsas_por_cobrar').update({
-            monto: nuevoMonto,
-            updated_at: new Date().toISOString()
-        }).eq('id', id);
-        if (res.error) throw res.error;
-        await cargarTodoBolsas();
-    } catch (e) {
-        alert('Error actualizando monto: ' + e.message);
-    }
-};
-
 window.eliminarPorCobrarExterno = async function (id) {
-    if (!confirm('Eliminar esta cuenta por cobrar externa?')) return;
+    if (!confirm('Eliminar esta cuenta por cobrar?')) return;
     try {
         const res = await db.from('bolsas_por_cobrar').delete().eq('id', id);
         if (res.error) throw res.error;
@@ -1025,13 +1604,14 @@ window.eliminarPorCobrarExterno = async function (id) {
     }
 };
 
-/* Cuadro POR PAGAR (Proveedores) */
+/* Cuadro POR PAGAR (Proveedores - USDT por defecto / BCV opcional) */
 async function cargarProveedoresBolsas() {
     try {
         const res = await db.from('bolsas_proveedores').select('*').order('nombre');
         if (res.error) throw res.error;
         bolsasProveedores = res.data || [];
         renderProveedoresBolsas();
+        poblarSelectProveedoresMovimiento();
     } catch (e) {
         console.error('Error cargando proveedores:', e.message);
     }
@@ -1048,44 +1628,157 @@ function renderProveedoresBolsas() {
     }
 
     bolsasProveedores.forEach(function (p) {
+        const info = extraerInfoMoneda(p.nombre, p.moneda, 'USDT');
         const deuda = parseNum(p.deuda);
+        const equivHtml = info.moneda === 'BCV'
+            ? '<small style="display:block; color:#94a3b8; font-size:0.74rem;">&approx; $' + convertirAUsdt(deuda, 'BCV').toFixed(2) + ' USDT</small>'
+            : '';
+
         const row = document.createElement('div');
         row.className = 'side-ledger-row';
         row.innerHTML =
-            '<div><strong style="color:#fff;">' + escHtml(p.nombre) + '</strong></div>' +
-            '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<div>' +
+                '<strong style="color:#fff;">' + escHtml(info.textoLimpio) + '</strong> ' + badgeMonedaHtml(info.moneda) +
+                equivHtml +
+            '</div>' +
+            '<div style="display:flex; align-items:center; gap:5px; white-space:nowrap;">' +
                 '<b style="color:#f87171;">$' + deuda.toFixed(2) + '</b>' +
-                '<button class="btn-edit-prov" style="background:#334155; color:#fff; padding:5px 8px; font-size:0.82rem;">Edit</button>' +
-                '<button class="btn-del-prov" style="background:#ef4444; color:#fff; padding:5px 8px; font-size:0.82rem;">X</button>' +
+                '<button class="btn-abonar-prov" style="background:#4ade80; color:#0f172a; padding:5px 8px; font-size:0.8rem;" title="Registrar abono y descontar deuda">Abonar</button>' +
+                '<button class="btn-edit-prov" style="background:#334155; color:#fff; padding:5px 7px; font-size:0.8rem;" title="Corregir deuda manualmente">Edit</button>' +
+                '<button class="btn-del-prov" style="background:#ef4444; color:#fff; padding:5px 7px; font-size:0.8rem;" title="Eliminar">X</button>' +
             '</div>';
 
+        row.querySelector('.btn-abonar-prov').onclick = function () {
+            abrirModalAbonoProveedor(p.id, info.textoLimpio, deuda, info.moneda);
+        };
         row.querySelector('.btn-edit-prov').onclick = function () {
-            editarDeudaProveedor(p.id, p.nombre, deuda);
+            abrirModalEditarCuentaBolsas('PROVEEDOR', p.id, info.textoLimpio, deuda, info.moneda);
         };
         row.querySelector('.btn-del-prov').onclick = function () {
-            eliminarProveedorBolsas(p.id, p.nombre);
+            eliminarProveedorBolsas(p.id, info.textoLimpio);
         };
         cont.appendChild(row);
     });
 }
 
+function abrirModalAbonoProveedor(id, nombre, deudaActual, moneda) {
+    bAbonoProvIdActual = id;
+    bAbonoProvNombreActual = nombre;
+    bAbonoProvMaxActual = parseNum(deudaActual);
+    bAbonoProvMonedaActual = moneda || 'USDT';
+
+    document.getElementById('b-aprov-nombre').innerText = nombre;
+    document.getElementById('b-aprov-max').innerText = bAbonoProvMaxActual.toFixed(2);
+    document.getElementById('b-aprov-monto').value = '';
+    document.getElementById('b-aprov-nota').value = '';
+    document.getElementById('b-aprov-moneda').value = bAbonoProvMonedaActual;
+    document.getElementById('b-aprov-fecha').value = hoyLocalYYYYMMDD();
+
+    const badge = document.getElementById('b-aprov-moneda-badge');
+    const lbl = document.getElementById('b-aprov-moneda-lbl');
+    if (badge) {
+        badge.innerText = bAbonoProvMonedaActual;
+        badge.className = 'badge-moneda ' + (bAbonoProvMonedaActual === 'USDT' ? 'badge-usdt' : 'badge-bcv');
+    }
+    if (lbl) lbl.innerText = bAbonoProvMonedaActual;
+
+    abrirModal('modal-abono-prov-bolsas');
+}
+
+window.llenarAbonoTotalProveedor = function () {
+    document.getElementById('b-aprov-moneda').value = bAbonoProvMonedaActual;
+    document.getElementById('b-aprov-monto').value = bAbonoProvMaxActual.toFixed(2);
+};
+
+window.confirmarAbonoProveedor = async function () {
+    const monto = parseNum(document.getElementById('b-aprov-monto').value);
+    const monedaPago = document.getElementById('b-aprov-moneda').value;
+    const fechaInput = document.getElementById('b-aprov-fecha').value;
+    const nota = document.getElementById('b-aprov-nota').value.trim();
+
+    if (monto <= 0) return alert('Ingresa un monto v\u00e1lido mayor a 0.');
+
+    let descuentoEnMonedaProv = monto;
+    if (monedaPago !== bAbonoProvMonedaActual) {
+        const enUsdt = convertirAUsdt(monto, monedaPago);
+        descuentoEnMonedaProv = convertirDesdeUsdt(enUsdt, bAbonoProvMonedaActual);
+    }
+
+    const nuevaDeuda = Math.max(0, round2(bAbonoProvMaxActual - descuentoEnMonedaProv));
+    const concepto = 'Abono a ' + bAbonoProvNombreActual + (nota ? (' (' + nota + ')') : '');
+
+    setBtnLoading('btn-confirmar-abono-prov', true, 'Guardando...');
+    try {
+        const payloadMov = {
+            tipo: 'PAGO_PROVEEDOR',
+            concepto: concepto,
+            monto: monto
+        };
+        if (fechaInput && fechaInput !== hoyLocalYYYYMMDD()) {
+            payloadMov.fecha = fechaInput + 'T12:00:00';
+        }
+
+        const resMov = await dbInsertConMoneda(
+            'bolsas_movimientos',
+            payloadMov,
+            'concepto',
+            monedaPago,
+            false
+        );
+        if (resMov.error) throw resMov.error;
+
+        const resProv = await db
+            .from('bolsas_proveedores')
+            .update({ deuda: nuevaDeuda, updated_at: new Date().toISOString() })
+            .eq('id', bAbonoProvIdActual);
+        if (resProv.error) throw resProv.error;
+
+        alert('Abono de $' + monto.toFixed(2) + ' ' + monedaPago + ' registrado a ' + bAbonoProvNombreActual + '.');
+        cerrarModal('modal-abono-prov-bolsas');
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error registrando abono al proveedor: ' + e.message);
+    } finally {
+        setBtnLoading('btn-confirmar-abono-prov', false);
+    }
+};
+
 window.guardarProveedorBolsas = async function () {
     const nombre = document.getElementById('b-prov-nombre').value.trim();
     const montoRaw = document.getElementById('b-prov-monto').value;
     const monto = parseNum(montoRaw);
+    const moneda = document.getElementById('b-prov-moneda') ? document.getElementById('b-prov-moneda').value : 'USDT';
 
     if (!nombre || montoRaw === '' || monto < 0) return alert('Escribe el nombre del proveedor y el monto.');
 
     try {
-        const resExt = await db.from('bolsas_proveedores').select('*').ilike('nombre', nombre).maybeSingle();
-        if (resExt.data) {
-            const res = await db.from('bolsas_proveedores').update({
-                deuda: round2(parseNum(resExt.data.deuda) + monto),
-                updated_at: new Date().toISOString()
-            }).eq('id', resExt.data.id);
+        const existente = bolsasProveedores.find(function (p) {
+            const info = extraerInfoMoneda(p.nombre, p.moneda, 'USDT');
+            return info.textoLimpio.toLowerCase() === nombre.toLowerCase() && info.moneda === moneda;
+        });
+
+        if (existente) {
+            const res = await dbUpdateConMoneda(
+                'bolsas_proveedores',
+                existente.id,
+                {
+                    nombre: nombre,
+                    deuda: round2(parseNum(existente.deuda) + monto),
+                    updated_at: new Date().toISOString()
+                },
+                'nombre',
+                moneda,
+                false
+            );
             if (res.error) throw res.error;
         } else {
-            const res = await db.from('bolsas_proveedores').insert([{ nombre: nombre, deuda: monto }]);
+            const res = await dbInsertConMoneda(
+                'bolsas_proveedores',
+                { nombre: nombre, deuda: monto },
+                'nombre',
+                moneda,
+                false
+            );
             if (res.error) throw res.error;
         }
 
@@ -1094,23 +1787,6 @@ window.guardarProveedorBolsas = async function () {
         await cargarTodoBolsas();
     } catch (e) {
         alert('Error guardando proveedor: ' + e.message);
-    }
-};
-
-window.editarDeudaProveedor = async function (id, nombre, deudaActual) {
-    const nuevoVal = prompt('Actualizar deuda con ' + nombre + ' ($):', deudaActual.toFixed(2));
-    if (nuevoVal === null) return;
-    const nuevaDeuda = Math.max(0, parseNum(nuevoVal));
-
-    try {
-        const res = await db.from('bolsas_proveedores').update({
-            deuda: nuevaDeuda,
-            updated_at: new Date().toISOString()
-        }).eq('id', id);
-        if (res.error) throw res.error;
-        await cargarTodoBolsas();
-    } catch (e) {
-        alert('Error actualizando proveedor: ' + e.message);
     }
 };
 
@@ -1125,6 +1801,57 @@ window.eliminarProveedorBolsas = async function (id, nombre) {
     }
 };
 
+/* Modal unificado para editar Por Cobrar externo o Proveedor (nombre, monto y moneda) */
+function abrirModalEditarCuentaBolsas(tipo, id, nombreActual, montoActual, monedaActual) {
+    bEditCuentaTipo = tipo;
+    bEditCuentaId = id;
+    document.getElementById('b-edit-cuenta-titulo').innerText =
+        (tipo === 'POR_COBRAR') ? '📥 Editar Cuenta Por Cobrar' : '📤 Editar Deuda Proveedor';
+    document.getElementById('b-edit-cuenta-nombre').value = nombreActual;
+    document.getElementById('b-edit-cuenta-monto').value = parseNum(montoActual).toFixed(2);
+    document.getElementById('b-edit-cuenta-moneda').value = monedaActual || 'USDT';
+    abrirModal('modal-editar-cuenta-bolsas');
+}
+
+window.guardarEdicionCuentaBolsas = async function () {
+    const nombre = document.getElementById('b-edit-cuenta-nombre').value.trim();
+    const monto = Math.max(0, parseNum(document.getElementById('b-edit-cuenta-monto').value));
+    const moneda = document.getElementById('b-edit-cuenta-moneda').value;
+
+    if (!nombre) return alert('El nombre/concepto no puede quedar vac\u00edo.');
+
+    setBtnLoading('btn-guardar-edit-cuenta', true, 'Guardando...');
+    try {
+        if (bEditCuentaTipo === 'POR_COBRAR') {
+            const res = await dbUpdateConMoneda(
+                'bolsas_por_cobrar',
+                bEditCuentaId,
+                { concepto: nombre, monto: monto, updated_at: new Date().toISOString() },
+                'concepto',
+                moneda,
+                false
+            );
+            if (res.error) throw res.error;
+        } else if (bEditCuentaTipo === 'PROVEEDOR') {
+            const res = await dbUpdateConMoneda(
+                'bolsas_proveedores',
+                bEditCuentaId,
+                { nombre: nombre, deuda: monto, updated_at: new Date().toISOString() },
+                'nombre',
+                moneda,
+                false
+            );
+            if (res.error) throw res.error;
+        }
+        cerrarModal('modal-editar-cuenta-bolsas');
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error actualizando cuenta: ' + e.message);
+    } finally {
+        setBtnLoading('btn-guardar-edit-cuenta', false);
+    }
+};
+
 /* Clientes Especiales */
 async function cargarClientesEspeciales() {
     try {
@@ -1136,8 +1863,14 @@ async function cargarClientesEspeciales() {
         if (dl) dl.innerHTML = '';
         if (cont) cont.innerHTML = '';
 
+        if (dl) {
+            const optCarlos = document.createElement('option');
+            optCarlos.value = 'Carlos Alberto';
+            dl.appendChild(optCarlos);
+        }
+
         bolsasClientesEspeciales.forEach(function (c) {
-            if (dl) {
+            if (dl && !esCarlosAlberto(c.nombre)) {
                 const opt = document.createElement('option');
                 opt.value = c.nombre;
                 dl.appendChild(opt);
@@ -1160,6 +1893,9 @@ async function cargarClientesEspeciales() {
 window.agregarClienteEspecial = async function () {
     const nombre = document.getElementById('b-esp-cliente-nombre').value.trim();
     if (!nombre) return alert('Escribe el nombre del cliente.');
+    if (esCarlosAlberto(nombre)) {
+        return alert('Carlos Alberto ya tiene su tarifa exclusiva Divisa (+5% USDT) configurada.');
+    }
 
     try {
         const res = await db.from('bolsas_clientes_especiales').insert([{ nombre: nombre }]);
@@ -1181,7 +1917,7 @@ window.eliminarClienteEspecial = async function (id) {
     }
 };
 
-/* Calculo de Capital Total (Inventario + Caja + Por Cobrar - Por Pagar) */
+/* Calculo de Capital Total Consolidado en USDT (Inventario + Por Cobrar/Saldos - Por Pagar) */
 function recalcularCapitalBolsas(desdeInputs) {
     let totalInv = 0;
 
@@ -1197,54 +1933,83 @@ function recalcularCapitalBolsas(desdeInputs) {
         });
     }
 
-    let totalFacturasClientes = 0;
+    let facClientesBcv = 0;
+    let facClientesUsdt = 0;
     bolsasFacturasPendientes.forEach(function (f) {
-        totalFacturasClientes = round2(totalFacturasClientes + parseNum(f.saldo_pendiente));
+        const mon = obtenerMonedaFactura(f);
+        const pend = parseNum(f.saldo_pendiente);
+        if (mon === 'USDT') facClientesUsdt = round2(facClientesUsdt + pend);
+        else facClientesBcv = round2(facClientesBcv + pend);
     });
 
-    let totalExternos = 0;
+    const totalFacturasClientesUsdt = round2(convertirAUsdt(facClientesBcv, 'BCV') + facClientesUsdt);
+
+    let totalExternosUsdt = 0;
     bolsasPorCobrarExterno.forEach(function (pc) {
-        totalExternos = round2(totalExternos + parseNum(pc.monto));
+        const info = extraerInfoMoneda(pc.concepto, pc.moneda, 'USDT');
+        totalExternosUsdt = round2(totalExternosUsdt + convertirAUsdt(pc.monto, info.moneda));
     });
 
-    const totalPorCobrar = round2(totalFacturasClientes + totalExternos);
+    const totalPorCobrarUsdt = round2(totalFacturasClientesUsdt + totalExternosUsdt);
 
-    let totalPorPagar = 0;
+    let totalPorPagarUsdt = 0;
     bolsasProveedores.forEach(function (pr) {
-        totalPorPagar = round2(totalPorPagar + parseNum(pr.deuda));
+        const info = extraerInfoMoneda(pr.nombre, pr.moneda, 'USDT');
+        totalPorPagarUsdt = round2(totalPorPagarUsdt + convertirAUsdt(pr.deuda, info.moneda));
     });
 
-    const capital = round2(totalInv + saldoCajaActualBolsas + totalPorCobrar - totalPorPagar);
+    const capitalUsdt = round2(totalInv + totalPorCobrarUsdt - totalPorPagarUsdt);
 
     const elInv = document.getElementById('b-cap-inv');
-    const elCaja = document.getElementById('b-cap-caja');
     const elMeDeben = document.getElementById('b-cap-medeben');
     const elDebo = document.getElementById('b-cap-debo');
     const elTotal = document.getElementById('b-cap-total');
 
     if (elInv) elInv.innerText = totalInv.toFixed(2);
-    if (elCaja) elCaja.innerText = saldoCajaActualBolsas.toFixed(2);
-    if (elMeDeben) elMeDeben.innerText = totalPorCobrar.toFixed(2);
-    if (elDebo) elDebo.innerText = totalPorPagar.toFixed(2);
-    if (elTotal) elTotal.innerText = capital.toFixed(2);
+    if (elMeDeben) elMeDeben.innerText = totalPorCobrarUsdt.toFixed(2);
+    if (elDebo) elDebo.innerText = totalPorPagarUsdt.toFixed(2);
+    if (elTotal) elTotal.innerText = capitalUsdt.toFixed(2);
+
+    const elDashCap = document.getElementById('b-dash-capital');
+    const elDashDesglose = document.getElementById('b-dash-desglose');
+    if (elDashCap) elDashCap.innerText = capitalUsdt.toFixed(2);
+    if (elDashDesglose) {
+        elDashDesglose.innerText =
+            'Inv: $' + totalInv.toFixed(2) +
+            '  +  Por cobrar/saldos: $' + totalPorCobrarUsdt.toFixed(2) +
+            '  \u2212  Por pagar: $' + totalPorPagarUsdt.toFixed(2);
+    }
 
     const elFacClientes = document.getElementById('b-facturas-clientes-total');
+    const elFacDetalle = document.getElementById('b-facturas-clientes-detalle');
     const elBoxPcTotal = document.getElementById('b-box-porcobrar-total');
     const elBoxPpTotal = document.getElementById('b-box-porpagar-total');
 
-    if (elFacClientes) elFacClientes.innerText = totalFacturasClientes.toFixed(2);
-    if (elBoxPcTotal) elBoxPcTotal.innerText = totalPorCobrar.toFixed(2);
-    if (elBoxPpTotal) elBoxPpTotal.innerText = totalPorPagar.toFixed(2);
+    if (elFacClientes) elFacClientes.innerText = totalFacturasClientesUsdt.toFixed(2);
+    if (elFacDetalle) {
+        const partes = [];
+        if (facClientesBcv > 0) partes.push('$' + facClientesBcv.toFixed(2) + ' BCV');
+        if (facClientesUsdt > 0) partes.push('$' + facClientesUsdt.toFixed(2) + ' USDT');
+        elFacDetalle.innerText = partes.length > 0 ? partes.join(' + ') : 'Sin facturas pendientes';
+    }
+    if (elBoxPcTotal) elBoxPcTotal.innerText = totalPorCobrarUsdt.toFixed(2);
+    if (elBoxPpTotal) elBoxPpTotal.innerText = totalPorPagarUsdt.toFixed(2);
 
-    return { totalInv: totalInv, totalMeDeben: totalPorCobrar, totalDebo: totalPorPagar, capital: capital };
+    return {
+        totalInv: totalInv,
+        totalMeDeben: totalPorCobrarUsdt,
+        totalDebo: totalPorPagarUsdt,
+        capital: capitalUsdt
+    };
 }
 
 window.guardarCorteInventario = async function () {
-    if (!confirm('Guardar una copia hist\u00f3rica del inventario y calcular la ganancia de este cierre?')) return;
+    if (!confirm('Guardar una copia hist\u00f3rica del inventario y calcular la ganancia de este cierre (en USDT)?')) return;
 
     const filas = document.querySelectorAll('#b-tabla-inventario tr[data-id]');
     const detalleSnapshot = [];
 
+    setBtnLoading('btn-guardar-corte-bolsas', true, 'Guardando corte...');
     try {
         for (let i = 0; i < filas.length; i++) {
             const tr = filas[i];
@@ -1286,7 +2051,7 @@ window.guardarCorteInventario = async function () {
 
         const ultimoCorte = resUlt.data;
         let queryFacturas = db.from('bolsas_facturas').select('ganancia');
-        let queryGastos = db.from('bolsas_movimientos').select('monto').eq('tipo', 'GASTO');
+        let queryGastos = db.from('bolsas_movimientos').select('*').eq('tipo', 'GASTO');
 
         if (ultimoCorte) {
             queryFacturas = queryFacturas.gt('fecha', ultimoCorte.fecha);
@@ -1301,7 +2066,10 @@ window.guardarCorteInventario = async function () {
         facsPeriodo.forEach(function (f) { ganVentas = round2(ganVentas + parseNum(f.ganancia)); });
 
         let gastosTotal = 0;
-        gastosPeriodo.forEach(function (g) { gastosTotal = round2(gastosTotal + parseNum(g.monto)); });
+        gastosPeriodo.forEach(function (g) {
+            const info = extraerInfoMoneda(g.concepto, g.moneda, 'USDT');
+            gastosTotal = round2(gastosTotal + convertirAUsdt(g.monto, info.moneda));
+        });
 
         const gananciaOperativa = round2(ganVentas - gastosTotal);
         const variacionCapital = ultimoCorte ? round2(capInfo.capital - parseNum(ultimoCorte.capital_total)) : 0;
@@ -1317,10 +2085,12 @@ window.guardarCorteInventario = async function () {
         }]);
         if (resCorte.error) throw resCorte.error;
 
-        alert('Corte guardado.\nGanancia neta del per\u00edodo: $' + gananciaOperativa.toFixed(2));
+        alert('Corte guardado.\nGanancia neta del per\u00edodo: $' + gananciaOperativa.toFixed(2) + ' USDT');
         await cargarTodoBolsas();
     } catch (e) {
         alert('Error guardando corte: ' + e.message);
+    } finally {
+        setBtnLoading('btn-guardar-corte-bolsas', false);
     }
 };
 
@@ -1348,7 +2118,7 @@ async function cargarCortesInventario() {
             const ganOp = parseNum(corte.ganancia_operativa);
             const colorGan = ganOp >= 0 ? '#4ade80' : '#f87171';
 
-            let filasHtml = items.map(function (it) {
+            const filasHtml = items.map(function (it) {
                 return '<div class="factura-row">' +
                     '<span>' + escHtml(it.nombre) + ' (' + it.cantidad + 'M &times; $' + parseNum(it.costo).toFixed(2) + ')</span>' +
                     '<b style="color:#38bdf8;">$' + parseNum(it.total).toFixed(2) + '</b>' +
@@ -1362,9 +2132,12 @@ async function cargarCortesInventario() {
                             '<strong style="color:#38bdf8;">' + fechaStr + '</strong><br>' +
                             '<small style="color:#94a3b8;">Inv: $' + parseNum(corte.total_inventario).toFixed(2) + ' | Por cobrar: $' + parseNum(corte.total_me_deben).toFixed(2) + ' | Por pagar: $' + parseNum(corte.total_debo).toFixed(2) + '</small>' +
                         '</div>' +
-                        '<div style="text-align:right;">' +
-                            '<b style="color:#facc15; font-size:1.05rem; display:block;">Capital: $' + parseNum(corte.capital_total).toFixed(2) + '</b>' +
-                            '<small style="color:' + colorGan + '; font-weight:bold;">Ganancia cierre: $' + ganOp.toFixed(2) + ' &#9660;</small>' +
+                        '<div style="display:flex; align-items:center; gap:10px;">' +
+                            '<div style="text-align:right;">' +
+                                '<b style="color:#facc15; font-size:1.05rem; display:block;">Capital: $' + parseNum(corte.capital_total).toFixed(2) + ' USDT</b>' +
+                                '<small style="color:' + colorGan + '; font-weight:bold;">Ganancia cierre: $' + ganOp.toFixed(2) + ' &#9660;</small>' +
+                            '</div>' +
+                            '<button onclick="event.stopPropagation(); exportarCorteExcel(' + idx + ')" style="background:#10b981; color:#052e16; padding:7px 10px; font-size:0.8rem;" title="Descargar este corte en Excel">📥 Excel</button>' +
                         '</div>' +
                     '</div>' +
                     '<div id="corte-body-' + idx + '" class="deudor-body">' +
@@ -1378,7 +2151,7 @@ async function cargarCortesInventario() {
 }
 
 /* =========================================================
-   5. DEUDORES BOLSAS (SOLO FACTURAS A CLIENTES - FIFO)
+   5. DEUDORES BOLSAS (FIFO POR CLIENTE Y MONEDA, SIN CAJA)
    ========================================================= */
 async function cargarDeudoresBolsas() {
     try {
@@ -1396,7 +2169,7 @@ async function cargarDeudoresBolsas() {
     }
 }
 
-function renderDeudoresBolsas() {
+window.renderDeudoresBolsas = function () {
     const cont = document.getElementById('b-lista-deudores');
     if (!cont) return;
     cont.innerHTML = '';
@@ -1406,95 +2179,162 @@ function renderDeudoresBolsas() {
         return;
     }
 
+    const qBuscar = (document.getElementById('b-deudores-buscar') ? document.getElementById('b-deudores-buscar').value : '').trim().toLowerCase();
+    const criterioOrden = document.getElementById('b-deudores-orden') ? document.getElementById('b-deudores-orden').value : 'MONTO_DESC';
+
     const grupos = {};
     bolsasFacturasPendientes.forEach(function (f) {
-        const clave = f.cliente.trim().toLowerCase();
+        const mon = obtenerMonedaFactura(f);
+        const clave = f.cliente.trim().toLowerCase() + '||' + mon;
+        const ts = new Date(f.fecha).getTime() || 0;
         if (!grupos[clave]) {
             grupos[clave] = {
                 nombreMostrar: f.cliente.trim(),
+                moneda: mon,
                 totalDeuda: 0,
+                fechaMasAntigua: ts,
+                fechaMasReciente: ts,
                 facturas: []
             };
         }
         grupos[clave].totalDeuda = round2(grupos[clave].totalDeuda + parseNum(f.saldo_pendiente));
+        if (ts < grupos[clave].fechaMasAntigua) grupos[clave].fechaMasAntigua = ts;
+        if (ts > grupos[clave].fechaMasReciente) grupos[clave].fechaMasReciente = ts;
         grupos[clave].facturas.push(f);
     });
 
-    Object.values(grupos)
-        .sort(function (a, b) { return b.totalDeuda - a.totalDeuda; })
-        .forEach(function (grupo, idx) {
-            const facturasHtml = grupo.facturas.map(function (f) {
-                const fechaCorta = new Date(f.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
-                const orig = parseNum(f.total_original);
-                const pend = parseNum(f.saldo_pendiente);
-                const montoTexto = (pend < orig)
-                    ? ('<b style="color:#facc15;">Resta: $' + pend.toFixed(2) + '</b> <small style="color:#94a3b8; display:block;">Total: $' + orig.toFixed(2) + '</small>')
-                    : ('<b style="color:#f87171;">Total: $' + pend.toFixed(2) + '</b>');
+    let listaGrupos = Object.values(grupos);
+    if (qBuscar) {
+        listaGrupos = listaGrupos.filter(function (g) {
+            return g.nombreMostrar.toLowerCase().indexOf(qBuscar) !== -1;
+        });
+    }
 
-                return '<div class="factura-row">' +
+    if (listaGrupos.length === 0) {
+        cont.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:16px;">No se encontraron deudores con ese nombre.</p>';
+        return;
+    }
+
+    listaGrupos.sort(function (a, b) {
+        if (criterioOrden === 'ALFA') {
+            return a.nombreMostrar.localeCompare(b.nombreMostrar, 'es', { sensitivity: 'base' });
+        }
+        if (criterioOrden === 'FECHA_ASC') {
+            return a.fechaMasAntigua - b.fechaMasAntigua;
+        }
+        if (criterioOrden === 'FECHA_DESC') {
+            return b.fechaMasReciente - a.fechaMasReciente;
+        }
+        if (criterioOrden === 'MONTO_ASC') {
+            return a.totalDeuda - b.totalDeuda;
+        }
+        return b.totalDeuda - a.totalDeuda;
+    });
+
+    listaGrupos.forEach(function (grupo, idx) {
+        const facturasHtml = grupo.facturas.map(function (f) {
+            const fechaCorta = new Date(f.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+            const orig = parseNum(f.total_original);
+            const pend = parseNum(f.saldo_pendiente);
+            const montoTexto = (pend < orig)
+                ? ('<b style="color:#facc15;">Resta: $' + pend.toFixed(2) + '</b> <small style="color:#94a3b8; display:block;">Total: $' + orig.toFixed(2) + '</small>')
+                : ('<b style="color:#f87171;">$' + pend.toFixed(2) + ' ' + grupo.moneda + '</b>');
+
+            return '<div class="factura-row">' +
+                '<div>' +
+                    '<span style="color:#38bdf8; font-weight:bold;">' + fechaCorta + '</span> &middot; ' +
+                    '<span style="color:#e2e8f0;">' + escHtml(f.productos) + '</span>' +
+                '</div>' +
+                '<div style="white-space:nowrap; text-align:right;">' + montoTexto + '</div>' +
+            '</div>';
+        }).join('');
+
+        const fechaAntiguaTxt = grupo.fechaMasAntigua
+            ? (' · Desde ' + new Date(grupo.fechaMasAntigua).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' }))
+            : '';
+
+        const card = document.createElement('div');
+        card.className = 'deudor-item';
+        card.innerHTML =
+            '<div class="deudor-header">' +
+                '<div class="deudor-toggle-zone" style="flex:1; display:flex; align-items:center; gap:10px;">' +
+                    '<span style="font-size:1.1rem; color:#38bdf8;">&#9660;</span>' +
                     '<div>' +
-                        '<span style="color:#38bdf8; font-weight:bold;">' + fechaCorta + '</span> &middot; ' +
-                        '<span style="color:#e2e8f0;">' + escHtml(f.productos) + '</span>' +
-                    '</div>' +
-                    '<div style="white-space:nowrap; text-align:right;">' + montoTexto + '</div>' +
-                '</div>';
-            }).join('');
-
-            const card = document.createElement('div');
-            card.className = 'deudor-item';
-            card.innerHTML =
-                '<div class="deudor-header">' +
-                    '<div class="deudor-toggle-zone" style="flex:1; display:flex; align-items:center; gap:10px;">' +
-                        '<span style="font-size:1.1rem; color:#38bdf8;">&#9660;</span>' +
-                        '<div>' +
-                            '<strong style="font-size:1.1rem; color:#fff;">' + escHtml(grupo.nombreMostrar) + '</strong>' +
-                            '<small style="display:block; color:#94a3b8;">' + grupo.facturas.length + ' factura(s) pendiente(s)</small>' +
-                        '</div>' +
-                    '</div>' +
-                    '<div style="display:flex; align-items:center; gap:12px;">' +
-                        '<strong style="font-size:1.25rem; color:#f87171;">$' + grupo.totalDeuda.toFixed(2) + '</strong>' +
-                        '<button class="btn-abonar-b" style="background:#4ade80; color:#0f172a; padding:10px 16px;">Abonar</button>' +
+                        '<strong style="font-size:1.1rem; color:#fff;">' + escHtml(grupo.nombreMostrar) + '</strong> ' +
+                        badgeMonedaHtml(grupo.moneda) +
+                        '<small style="display:block; color:#94a3b8;">' + grupo.facturas.length + ' factura(s) pendiente(s)' + fechaAntiguaTxt + '</small>' +
                     '</div>' +
                 '</div>' +
-                '<div id="deudor-b-body-' + idx + '" class="deudor-body">' +
-                    facturasHtml +
-                '</div>';
+                '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                    '<strong style="font-size:1.25rem; color:#f87171;">$' + grupo.totalDeuda.toFixed(2) + '</strong>' +
+                    '<button class="btn-wa-deudor" style="background:#22c55e; color:#052e16; padding:9px 12px; font-size:0.88rem;" title="Cobrar por WhatsApp">💬 Cobrar</button>' +
+                    '<button class="btn-abonar-b" style="background:#38bdf8; color:#0f172a; padding:9px 14px; font-size:0.88rem;">Abonar</button>' +
+                '</div>' +
+            '</div>' +
+            '<div id="deudor-b-body-' + idx + '" class="deudor-body">' +
+                facturasHtml +
+            '</div>';
 
-            card.querySelector('.deudor-toggle-zone').onclick = function () {
-                document.getElementById('deudor-b-body-' + idx).classList.toggle('open');
-            };
+        card.querySelector('.deudor-toggle-zone').onclick = function () {
+            document.getElementById('deudor-b-body-' + idx).classList.toggle('open');
+        };
 
-            card.querySelector('.btn-abonar-b').onclick = function (e) {
-                e.stopPropagation();
-                abrirModalAbonoBolsas(grupo.nombreMostrar, grupo.totalDeuda);
-            };
+        card.querySelector('.btn-wa-deudor').onclick = function (e) {
+            e.stopPropagation();
+            abrirModalWhatsAppIndividual(grupo);
+        };
 
-            cont.appendChild(card);
-        });
-}
+        card.querySelector('.btn-abonar-b').onclick = function (e) {
+            e.stopPropagation();
+            abrirModalAbonoBolsas(grupo.nombreMostrar, grupo.totalDeuda, grupo.moneda);
+        };
 
-function abrirModalAbonoBolsas(cliente, totalDeuda) {
+        cont.appendChild(card);
+    });
+};
+
+function abrirModalAbonoBolsas(cliente, totalDeuda, moneda) {
     bAbonoClienteActual = cliente;
     bAbonoMaxActual = totalDeuda;
+    bAbonoMonedaActual = moneda || 'BCV';
+
     document.getElementById('b-abono-cliente').innerText = cliente;
     document.getElementById('b-abono-max').innerText = totalDeuda.toFixed(2);
+    document.getElementById('b-abono-usd').value = '';
+    document.getElementById('b-abono-bs').value = '';
+    document.getElementById('b-abono-nota').value = '';
+
+    const badge = document.getElementById('b-abono-moneda-badge');
+    const lbl = document.getElementById('b-abono-moneda-lbl');
+    if (badge) {
+        badge.innerText = bAbonoMonedaActual;
+        badge.className = 'badge-moneda ' + (bAbonoMonedaActual === 'USDT' ? 'badge-usdt' : 'badge-bcv');
+    }
+    if (lbl) lbl.innerText = bAbonoMonedaActual;
+
     abrirModal('modal-abono-bolsas');
 }
+
+window.llenarAbonoTotalBolsas = function () {
+    document.getElementById('b-abono-usd').value = bAbonoMaxActual.toFixed(2);
+};
 
 window.confirmarAbonoBolsas = async function () {
     const abonoUsd = parseNum(document.getElementById('b-abono-usd').value);
     const abonoBsRef = parseNum(document.getElementById('b-abono-bs').value);
     const notaRef = document.getElementById('b-abono-nota').value.trim();
 
-    if (abonoUsd <= 0) return alert('Ingresa un monto en d\u00f3lares mayor a 0.');
+    if (abonoUsd <= 0) return alert('Ingresa un monto mayor a 0.');
     if (abonoUsd > round2(bAbonoMaxActual + 0.01)) {
-        return alert('No puedes abonar m\u00e1s de la deuda total ($' + bAbonoMaxActual.toFixed(2) + ').');
+        return alert('No puedes abonar m\u00e1s de la deuda pendiente ($' + bAbonoMaxActual.toFixed(2) + ' ' + bAbonoMonedaActual + ').');
     }
 
+    setBtnLoading('btn-confirmar-abono-bolsas', true, 'Aplicando...');
     try {
         const facturasCliente = bolsasFacturasPendientes
             .filter(function (f) {
-                return f.cliente.trim().toLowerCase() === bAbonoClienteActual.trim().toLowerCase();
+                return f.cliente.trim().toLowerCase() === bAbonoClienteActual.trim().toLowerCase()
+                    && obtenerMonedaFactura(f) === bAbonoMonedaActual;
             })
             .sort(function (a, b) {
                 return new Date(a.fecha) - new Date(b.fecha);
@@ -1507,38 +2347,754 @@ window.confirmarAbonoBolsas = async function () {
             if (restanteAbono <= 0.009) break;
 
             const saldoFac = parseNum(fac.saldo_pendiente);
-            if (restanteAbono >= saldoFac) {
-                restanteAbono = round2(restanteAbono - saldoFac);
-                await db.from('bolsas_facturas').update({
+            if (restanteAbono >= saldoFac - 0.005) {
+                restanteAbono = Math.max(0, round2(restanteAbono - saldoFac));
+                const r = await db.from('bolsas_facturas').update({
                     saldo_pendiente: 0,
                     pagada: true
                 }).eq('id', fac.id);
+                if (r.error) throw r.error;
             } else {
                 const nuevoSaldoFac = round2(saldoFac - restanteAbono);
                 restanteAbono = 0;
-                await db.from('bolsas_facturas').update({
+                const r = await db.from('bolsas_facturas').update({
                     saldo_pendiente: nuevoSaldoFac,
                     pagada: false
                 }).eq('id', fac.id);
+                if (r.error) throw r.error;
             }
         }
 
+        const notaFinal = notaRef ? (notaRef + ' [' + bAbonoMonedaActual + ']') : ('[' + bAbonoMonedaActual + ']');
         const resAb = await db.from('bolsas_abonos').insert([{
             cliente: bAbonoClienteActual,
             monto_usd: abonoUsd,
             monto_bs_ref: abonoBsRef,
-            nota_ref: notaRef || null
+            nota_ref: notaFinal
         }]);
         if (resAb.error) throw resAb.error;
 
-        const resCaja = await db.from('bolsas_caja').select('saldo').eq('id', 1).single();
-        const saldoActual = resCaja.data ? parseNum(resCaja.data.saldo) : 0;
-        await db.from('bolsas_caja').update({ saldo: round2(saldoActual + abonoUsd) }).eq('id', 1);
-
-        alert('Abono de $' + abonoUsd.toFixed(2) + ' aplicado a las facturas m\u00e1s antiguas de ' + bAbonoClienteActual + '.');
+        alert('Abono de $' + abonoUsd.toFixed(2) + ' ' + bAbonoMonedaActual + ' aplicado a ' + bAbonoClienteActual + '.');
         cerrarModal('modal-abono-bolsas');
         await cargarTodoBolsas();
     } catch (e) {
         alert('Error aplicando abono: ' + e.message);
+    } finally {
+        setBtnLoading('btn-confirmar-abono-bolsas', false);
     }
 };
+
+/* =========================================================
+   6. HISTORIAL BOLSAS (FACTURAS, ABONOS, MOVIMIENTOS Y ANULAR)
+   ========================================================= */
+window.cambiarSubtabHistorialBolsas = function (tab) {
+    subtabHistorialBolsas = tab;
+    ['facturas', 'abonos', 'movimientos'].forEach(function (t) {
+        const btn = document.getElementById('btn-hist-' + t);
+        if (btn) {
+            btn.style.background = (t === tab) ? '#38bdf8' : '#334155';
+            btn.style.color = (t === tab) ? '#0f172a' : '#f8fafc';
+        }
+    });
+
+    const filtrosFac = document.getElementById('b-hist-filtros-facturas');
+    if (filtrosFac) {
+        filtrosFac.style.display = (tab === 'facturas') ? 'flex' : 'none';
+    }
+    renderHistorialBolsas();
+};
+
+window.renderHistorialBolsas = function () {
+    const cont = document.getElementById('b-hist-contenido');
+    if (!cont) return;
+    cont.innerHTML = '';
+
+    if (subtabHistorialBolsas === 'facturas') {
+        const q = (document.getElementById('b-hist-buscar') ? document.getElementById('b-hist-buscar').value : '').trim().toLowerCase();
+        const estado = document.getElementById('b-hist-estado') ? document.getElementById('b-hist-estado').value : 'TODAS';
+
+        const filtradas = bolsasTodasFacturas.filter(function (f) {
+            if (estado === 'PAGADAS' && !f.pagada) return false;
+            if (estado === 'PENDIENTES' && f.pagada) return false;
+            if (!q) return true;
+            return (f.cliente || '').toLowerCase().indexOf(q) !== -1
+                || (f.productos || '').toLowerCase().indexOf(q) !== -1;
+        });
+
+        if (filtradas.length === 0) {
+            cont.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:16px;">No se encontraron facturas.</p>';
+            return;
+        }
+
+        filtradas.slice(0, 100).forEach(function (f) {
+            const fechaStr = new Date(f.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+            const mon = obtenerMonedaFactura(f);
+            const orig = parseNum(f.total_original);
+            const pend = parseNum(f.saldo_pendiente);
+            const estadoBadge = f.pagada
+                ? '<span class="badge-moneda badge-pagada">PAGADA</span>'
+                : '<span class="badge-moneda badge-pendiente">PENDIENTE ($' + pend.toFixed(2) + ')</span>';
+            const borderCol = f.pagada ? '#4ade80' : '#f87171';
+            const extraRef = (f.monto_bs_ref > 0 || f.nota_ref)
+                ? '<small style="display:block; color:#94a3b8; margin-top:4px;">Ref: ' + (f.nota_ref ? escHtml(f.nota_ref) : '') + (f.monto_bs_ref > 0 ? (' | Bs ' + parseNum(f.monto_bs_ref).toFixed(2)) : '') + '</small>'
+                : '';
+
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'historial-item';
+            itemDiv.style.borderLeftColor = borderCol;
+            itemDiv.innerHTML =
+                '<div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">' +
+                    '<div style="flex:1; min-width:200px;">' +
+                        '<small style="color:#38bdf8; font-weight:bold;">' + fechaStr + '</small> &middot; ' +
+                        '<strong style="color:#fff;">' + escHtml(f.cliente) + '</strong> ' +
+                        badgeMonedaHtml(mon) + ' ' + estadoBadge +
+                        '<div style="color:#cbd5e1; font-size:0.9rem; margin-top:4px;">' + escHtml(f.productos) + '</div>' +
+                        extraRef +
+                    '</div>' +
+                    '<div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:6px;">' +
+                        '<strong style="color:#4ade80; font-size:1.1rem;">$' + orig.toFixed(2) + ' ' + mon + '</strong>' +
+                        '<button class="btn-anular-fac" style="background:#7f1d1d; color:#fecaca; padding:5px 10px; font-size:0.78rem; border:1px solid #ef4444;">Anular</button>' +
+                    '</div>' +
+                '</div>';
+
+            itemDiv.querySelector('.btn-anular-fac').onclick = function () {
+                anularFacturaBolsas(f);
+            };
+            cont.appendChild(itemDiv);
+        });
+        return;
+    }
+
+    if (subtabHistorialBolsas === 'abonos') {
+        if (bolsasTodosAbonos.length === 0) {
+            cont.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:16px;">No hay abonos registrados a&uacute;n.</p>';
+            return;
+        }
+
+        bolsasTodosAbonos.slice(0, 100).forEach(function (a) {
+            const fechaStr = new Date(a.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+            const infoNota = extraerInfoMoneda(a.nota_ref || '', null, 'BCV');
+            const bsTxt = parseNum(a.monto_bs_ref) > 0 ? (' | Bs ' + parseNum(a.monto_bs_ref).toFixed(2)) : '';
+            const notaTxt = infoNota.textoLimpio ? ('Nota: ' + escHtml(infoNota.textoLimpio)) : '';
+
+            cont.innerHTML +=
+                '<div class="historial-item" style="border-left-color:#4ade80; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+                    '<div>' +
+                        '<small style="color:#38bdf8; font-weight:bold;">' + fechaStr + '</small> ' + badgeMonedaHtml(infoNota.moneda) + '<br>' +
+                        '<strong style="color:#fff;">' + escHtml(a.cliente) + '</strong>' +
+                        ((notaTxt || bsTxt) ? ('<small style="display:block; color:#94a3b8;">' + notaTxt + bsTxt + '</small>') : '') +
+                    '</div>' +
+                    '<strong style="color:#4ade80; font-size:1.1rem;">+$' + parseNum(a.monto_usd).toFixed(2) + '</strong>' +
+                '</div>';
+        });
+        return;
+    }
+
+    if (subtabHistorialBolsas === 'movimientos') {
+        if (bolsasTodosMovimientos.length === 0) {
+            cont.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:16px;">No hay gastos ni compras registradas.</p>';
+            return;
+        }
+
+        bolsasTodosMovimientos.slice(0, 100).forEach(function (m) {
+            const fechaStr = new Date(m.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+            const info = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            let badgeColor = '#f87171';
+            let etiqueta = 'GASTO';
+            if (m.tipo === 'COMPRA') { badgeColor = '#facc15'; etiqueta = 'COMPRA'; }
+            if (m.tipo === 'PAGO_PROVEEDOR') { badgeColor = '#38bdf8'; etiqueta = 'ABONO PROVEEDOR'; }
+
+            const div = document.createElement('div');
+            div.className = 'historial-item';
+            div.style.borderLeftColor = badgeColor;
+            div.innerHTML =
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+                    '<div>' +
+                        '<small style="color:' + badgeColor + '; font-weight:bold;">' + etiqueta + '</small> &middot; ' +
+                        '<small style="color:#94a3b8;">' + fechaStr + '</small> ' + badgeMonedaHtml(info.moneda) + '<br>' +
+                        '<strong style="color:#fff;">' + escHtml(info.textoLimpio) + '</strong>' +
+                    '</div>' +
+                    '<div style="display:flex; align-items:center; gap:10px;">' +
+                        '<strong style="color:#f87171;">-$' + parseNum(m.monto).toFixed(2) + '</strong>' +
+                        '<button class="btn-del-mov" style="background:#7f1d1d; color:#fecaca; padding:5px 9px; font-size:0.78rem; border:1px solid #ef4444;">X</button>' +
+                    '</div>' +
+                '</div>';
+
+            div.querySelector('.btn-del-mov').onclick = function () {
+                eliminarMovimientoBolsas(m.id, info.textoLimpio);
+            };
+            cont.appendChild(div);
+        });
+    }
+};
+
+async function anularFacturaBolsas(fac) {
+    const mon = obtenerMonedaFactura(fac);
+    const confirmar = confirm(
+        '¿Seguro que deseas ANULAR y eliminar esta factura?\n\n' +
+        'Cliente: ' + fac.cliente + '\n' +
+        'Monto: $' + parseNum(fac.total_original).toFixed(2) + ' ' + mon + '\n' +
+        'Detalle: ' + fac.productos
+    );
+    if (!confirmar) return;
+
+    const esHistorica = String(fac.productos || '').indexOf('[Hist.]') !== -1;
+    let devolverStock = false;
+    if (!esHistorica) {
+        devolverStock = confirm('¿Deseas DEVOLVER las bolsas de esta factura al inventario actual?\n(Aceptar = Sí devolver al stock | Cancelar = Solo eliminar la factura)');
+    }
+
+    try {
+        if (devolverStock && fac.productos) {
+            const textoSinTags = String(fac.productos).replace(/\s*\[(Esp\.|Divisa \+5%|Hist\.|BCV|USDT)\]/g, '');
+            const partes = textoSinTags.split(',');
+            for (let i = 0; i < partes.length; i++) {
+                const match = partes[i].trim().match(/^([\d.]+)M\s*\(\d+p\)\s+(.+)$/);
+                if (!match) continue;
+                const cantDevolver = parseNum(match[1]);
+                const nombreProd = match[2].trim().toLowerCase();
+                const prod = bolsasInventario.find(function (p) {
+                    return p.nombre.trim().toLowerCase() === nombreProd;
+                });
+                if (prod && cantDevolver > 0) {
+                    const resP = await db.from('bolsas_inventario').select('cantidad').eq('id', prod.id).single();
+                    if (resP.data) {
+                        const nuevaCant = round2(parseNum(resP.data.cantidad) + cantDevolver);
+                        await db.from('bolsas_inventario').update({
+                            cantidad: nuevaCant,
+                            updated_at: new Date().toISOString()
+                        }).eq('id', prod.id);
+                    }
+                }
+            }
+        }
+
+        const resDel = await db.from('bolsas_facturas').delete().eq('id', fac.id);
+        if (resDel.error) throw resDel.error;
+
+        alert('Factura anulada correctamente.' + (devolverStock ? ' Se devolvi\u00f3 el stock al inventario.' : ''));
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error anulando factura: ' + e.message);
+    }
+}
+
+async function eliminarMovimientoBolsas(id, concepto) {
+    if (!confirm('¿Eliminar el movimiento "' + concepto + '"?')) return;
+    try {
+        const res = await db.from('bolsas_movimientos').delete().eq('id', id);
+        if (res.error) throw res.error;
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error eliminando movimiento: ' + e.message);
+    }
+}
+
+/* =========================================================
+   7. EXPORTAR A EXCEL (CSV COMPATIBLE CON EXCEL EN ESPAÑOL)
+   ========================================================= */
+function csvCell(val) {
+    const s = String(val === null || val === undefined ? '' : val).replace(/"/g, '""');
+    return '"' + s + '"';
+}
+
+function descargarCsvExcel(nombreArchivo, filas) {
+    const contenido = '\uFEFF' + filas.map(function (row) {
+        return row.map(csvCell).join(';');
+    }).join('\r\n');
+
+    const blob = new Blob([contenido], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombreArchivo;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+
+window.exportarInventarioExcel = function () {
+    const cap = recalcularCapitalBolsas(dirtyInventoryIds.size > 0);
+    const fecha = hoyLocalYYYYMMDD();
+    const filas = [
+        ['INVENTARIO Y BALANCE DE CAPITAL (BOLSAS)', 'Fecha: ' + fecha, 'Tasa USDT: ' + tasaUsdtActual, 'Tasa BCV: ' + tasaBcvActual],
+        [],
+        ['Categoría', 'Producto', 'Costo (USDT)', 'Precio Normal (BCV)', 'Precio Especial (BCV)', 'Existencia (Millares)', 'Total (USDT)']
+    ];
+
+    bolsasInventario.forEach(function (p) {
+        const costo = parseNum(p.costo);
+        const cant = parseNum(p.cantidad);
+        filas.push([
+            p.categoria || 'GENERAL',
+            p.nombre,
+            costo.toFixed(2),
+            parseNum(p.precio_venta).toFixed(2),
+            parseNum(p.precio_especial).toFixed(2),
+            cant,
+            round2(costo * cant).toFixed(2)
+        ]);
+    });
+
+    filas.push([]);
+    filas.push(['RESUMEN DE CAPITAL (USDT)']);
+    filas.push(['Inventario (USDT)', cap.totalInv.toFixed(2)]);
+    filas.push(['+ Por Cobrar y Saldos (USDT)', cap.totalMeDeben.toFixed(2)]);
+    filas.push(['- Por Pagar (USDT)', cap.totalDebo.toFixed(2)]);
+    filas.push(['= CAPITAL TOTAL (USDT)', cap.capital.toFixed(2)]);
+
+    descargarCsvExcel('Inventario_Bolsas_' + fecha + '.csv', filas);
+};
+
+window.exportarCorteExcel = function (idx) {
+    const corte = bolsasCortesHistorial[idx];
+    if (!corte) return;
+    const fechaIso = new Date(corte.fecha).toISOString().slice(0, 10);
+    const items = Array.isArray(corte.detalle_json) ? corte.detalle_json : [];
+
+    const filas = [
+        ['CORTE HISTORICO DE INVENTARIO (BOLSAS)', 'Fecha: ' + new Date(corte.fecha).toLocaleString('es-VE')],
+        [],
+        ['Producto', 'Costo (USDT)', 'Precio Normal (BCV)', 'Precio Especial (BCV)', 'Existencia (Millares)', 'Total (USDT)']
+    ];
+
+    items.forEach(function (it) {
+        filas.push([
+            it.nombre,
+            parseNum(it.costo).toFixed(2),
+            parseNum(it.precio_venta).toFixed(2),
+            parseNum(it.precio_especial).toFixed(2),
+            parseNum(it.cantidad),
+            parseNum(it.total).toFixed(2)
+        ]);
+    });
+
+    filas.push([]);
+    filas.push(['Inventario (USDT)', parseNum(corte.total_inventario).toFixed(2)]);
+    filas.push(['Por Cobrar y Saldos (USDT)', parseNum(corte.total_me_deben).toFixed(2)]);
+    filas.push(['Por Pagar (USDT)', parseNum(corte.total_debo).toFixed(2)]);
+    filas.push(['CAPITAL AL CIERRE (USDT)', parseNum(corte.capital_total).toFixed(2)]);
+    filas.push(['GANANCIA DEL PERIODO (USDT)', parseNum(corte.ganancia_operativa).toFixed(2)]);
+
+    descargarCsvExcel('Corte_Bolsas_' + fechaIso + '.csv', filas);
+};
+
+window.exportarDeudoresExcel = function () {
+    const fecha = hoyLocalYYYYMMDD();
+    const filas = [
+        ['LISTADO DE FACTURAS PENDIENTES (DEUDORES)', 'Fecha: ' + fecha],
+        [],
+        ['Cliente', 'Fecha Factura', 'Productos', 'Moneda', 'Total Original', 'Saldo Pendiente']
+    ];
+
+    bolsasFacturasPendientes.forEach(function (f) {
+        const mon = obtenerMonedaFactura(f);
+        filas.push([
+            f.cliente,
+            new Date(f.fecha).toLocaleDateString('es-VE'),
+            f.productos,
+            mon,
+            parseNum(f.total_original).toFixed(2),
+            parseNum(f.saldo_pendiente).toFixed(2)
+        ]);
+    });
+
+    descargarCsvExcel('Deudores_Bolsas_' + fecha + '.csv', filas);
+};
+
+/* =========================================================
+   8. WHATSAPP: REPORTES, COBRO INDIVIDUAL Y CENTRO DE AVISOS
+   ========================================================= */
+const WA_STORAGE_KEY = 'bolsas_wa_telefonos_v1';
+let waIndividualClienteActual = '';
+let waCentroModoActual = 'cobro';
+const waEnviadosSesion = new Set();
+
+function cargarAgendaWhatsApp() {
+    try {
+        const raw = localStorage.getItem(WA_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function guardarTelefonoWhatsApp(nombreCliente, telefono) {
+    const clave = (nombreCliente || '').trim().toLowerCase();
+    if (!clave) return;
+    const agenda = cargarAgendaWhatsApp();
+    const telLimpio = (telefono || '').trim();
+    if (telLimpio) {
+        agenda[clave] = { nombre: nombreCliente.trim(), telefono: telLimpio };
+    } else {
+        delete agenda[clave];
+    }
+    try {
+        localStorage.setItem(WA_STORAGE_KEY, JSON.stringify(agenda));
+    } catch (e) {
+        console.error('No se pudo guardar agenda local:', e);
+    }
+}
+
+function obtenerTelefonoCliente(nombreCliente) {
+    const clave = (nombreCliente || '').trim().toLowerCase();
+    const agenda = cargarAgendaWhatsApp();
+    return agenda[clave] ? agenda[clave].telefono : '';
+}
+
+function normalizarTelefonoVenezuela(tel) {
+    let digits = String(tel || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('0') && digits.length === 11) {
+        digits = '58' + digits.slice(1);
+    } else if (digits.length === 10 && (digits.startsWith('41') || digits.startsWith('42') || digits.startsWith('2'))) {
+        digits = '58' + digits;
+    }
+    return digits;
+}
+
+function abrirUrlWhatsApp(telefono, texto) {
+    const num = normalizarTelefonoVenezuela(telefono);
+    const enc = encodeURIComponent(texto);
+    const url = num
+        ? ('https://wa.me/' + num + '?text=' + enc)
+        : ('https://wa.me/?text=' + enc);
+    window.open(url, '_blank', 'noopener');
+}
+
+async function copiarAlPortapapeles(texto, mensajeOk) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(texto);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = texto;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+        alert(mensajeOk || 'Copiado al portapapeles. Listo para pegar en WhatsApp.');
+    } catch (e) {
+        alert('No se pudo copiar autom\u00e1ticamente. Puedes seleccionar y copiar manualmente.');
+    }
+}
+
+function obtenerGruposDeudoresActuales() {
+    const grupos = {};
+    bolsasFacturasPendientes.forEach(function (f) {
+        const mon = obtenerMonedaFactura(f);
+        const clave = f.cliente.trim().toLowerCase() + '||' + mon;
+        const ts = new Date(f.fecha).getTime() || 0;
+        if (!grupos[clave]) {
+            grupos[clave] = {
+                clave: clave,
+                nombreMostrar: f.cliente.trim(),
+                moneda: mon,
+                totalDeuda: 0,
+                fechaMasAntigua: ts,
+                fechaMasReciente: ts,
+                facturas: []
+            };
+        }
+        grupos[clave].totalDeuda = round2(grupos[clave].totalDeuda + parseNum(f.saldo_pendiente));
+        if (ts < grupos[clave].fechaMasAntigua) grupos[clave].fechaMasAntigua = ts;
+        if (ts > grupos[clave].fechaMasReciente) grupos[clave].fechaMasReciente = ts;
+        grupos[clave].facturas.push(f);
+    });
+    return Object.values(grupos);
+}
+
+function construirMensajeCobro(grupo) {
+    const lineas = [
+        'Hola ' + grupo.nombreMostrar + ', \u00bfcómo está? Le escribimos para recordarle su saldo pendiente con nosotros:',
+        ''
+    ];
+    grupo.facturas.forEach(function (f) {
+        const fechaCorta = new Date(f.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
+        const pend = parseNum(f.saldo_pendiente);
+        lineas.push('• ' + fechaCorta + ': ' + f.productos + ' — *$' + pend.toFixed(2) + ' ' + grupo.moneda + '*');
+    });
+    lineas.push('');
+    lineas.push('*Total pendiente: $' + grupo.totalDeuda.toFixed(2) + ' ' + grupo.moneda + '*');
+    lineas.push('¡Muchas gracias de antemano! Quedamos atentos.');
+    return lineas.join('\n');
+}
+
+window.copiarReporteCapitalWhatsApp = function () {
+    const cap = recalcularCapitalBolsas(dirtyInventoryIds.size > 0);
+    const fecha = new Date().toLocaleDateString('es-VE');
+    const facClientesEl = document.getElementById('b-facturas-clientes-total');
+    const facDetalleEl = document.getElementById('b-facturas-clientes-detalle');
+
+    const lineas = [
+        '*📊 BALANCE DE CAPITAL — BOLSAS (' + fecha + ')*',
+        'Tasas: USDT ' + tasaUsdtActual + ' | BCV ' + tasaBcvActual,
+        '',
+        '📦 *Inventario:* $' + cap.totalInv.toFixed(2) + ' USDT',
+        '📥 *Por Cobrar y Saldos:* $' + cap.totalMeDeben.toFixed(2) + ' USDT',
+        '   • Facturas Clientes: $' + (facClientesEl ? facClientesEl.innerText : '0.00') + ' USDT (' + (facDetalleEl ? facDetalleEl.innerText : '') + ')'
+    ];
+
+    bolsasPorCobrarExterno.forEach(function (pc) {
+        const info = extraerInfoMoneda(pc.concepto, pc.moneda, 'USDT');
+        const m = parseNum(pc.monto);
+        const extra = info.moneda === 'BCV' ? (' (≈ $' + convertirAUsdt(m, 'BCV').toFixed(2) + ' USDT)') : '';
+        lineas.push('   • ' + info.textoLimpio + ': $' + m.toFixed(2) + ' ' + info.moneda + extra);
+    });
+
+    lineas.push('📤 *Por Pagar:* -$' + cap.totalDebo.toFixed(2) + ' USDT');
+    bolsasProveedores.forEach(function (pr) {
+        const info = extraerInfoMoneda(pr.nombre, pr.moneda, 'USDT');
+        const d = parseNum(pr.deuda);
+        if (d > 0) {
+            lineas.push('   • ' + info.textoLimpio + ': $' + d.toFixed(2) + ' ' + info.moneda);
+        }
+    });
+
+    lineas.push('');
+    lineas.push('💰 *CAPITAL TOTAL: $' + cap.capital.toFixed(2) + ' USDT*');
+
+    copiarAlPortapapeles(lineas.join('\n'), 'Reporte de Balance copiado. ¡Listo para pegar en WhatsApp!');
+};
+
+window.copiarListaDeudoresWhatsApp = function () {
+    const grupos = obtenerGruposDeudoresActuales();
+    if (grupos.length === 0) return alert('No hay deudores pendientes.');
+
+    const criterioOrden = document.getElementById('b-deudores-orden') ? document.getElementById('b-deudores-orden').value : 'MONTO_DESC';
+    grupos.sort(function (a, b) {
+        if (criterioOrden === 'ALFA') return a.nombreMostrar.localeCompare(b.nombreMostrar, 'es', { sensitivity: 'base' });
+        if (criterioOrden === 'FECHA_ASC') return a.fechaMasAntigua - b.fechaMasAntigua;
+        if (criterioOrden === 'FECHA_DESC') return b.fechaMasReciente - a.fechaMasReciente;
+        if (criterioOrden === 'MONTO_ASC') return a.totalDeuda - b.totalDeuda;
+        return b.totalDeuda - a.totalDeuda;
+    });
+
+    const fecha = new Date().toLocaleDateString('es-VE');
+    const lineas = ['*👥 LISTA DE DEUDORES — BOLSAS (' + fecha + ')*', ''];
+    let totBcv = 0;
+    let totUsdt = 0;
+
+    grupos.forEach(function (g, i) {
+        lineas.push((i + 1) + '. *' + g.nombreMostrar + '*: $' + g.totalDeuda.toFixed(2) + ' ' + g.moneda + ' (' + g.facturas.length + ' fac.)');
+        if (g.moneda === 'USDT') totUsdt = round2(totUsdt + g.totalDeuda);
+        else totBcv = round2(totBcv + g.totalDeuda);
+    });
+
+    lineas.push('');
+    if (totBcv > 0) lineas.push('*Total BCV:* $' + totBcv.toFixed(2));
+    if (totUsdt > 0) lineas.push('*Total USDT:* $' + totUsdt.toFixed(2));
+
+    copiarAlPortapapeles(lineas.join('\n'), 'Lista de deudores copiada. ¡Listo para pegar en WhatsApp!');
+};
+
+function abrirModalWhatsAppIndividual(grupo) {
+    waIndividualClienteActual = grupo.nombreMostrar;
+    document.getElementById('b-wai-cliente').innerText = grupo.nombreMostrar;
+    document.getElementById('b-wai-telefono').value = obtenerTelefonoCliente(grupo.nombreMostrar);
+    document.getElementById('b-wai-mensaje').value = construirMensajeCobro(grupo);
+    abrirModal('modal-wa-individual');
+}
+
+window.enviarWhatsAppIndividual = function () {
+    const tel = document.getElementById('b-wai-telefono').value.trim();
+    const msg = document.getElementById('b-wai-mensaje').value.trim();
+    if (!msg) return alert('El mensaje est\u00e1 vac\u00edo.');
+    if (tel) guardarTelefonoWhatsApp(waIndividualClienteActual, tel);
+    abrirUrlWhatsApp(tel, msg);
+};
+
+window.copiarMensajeWhatsAppIndividual = function () {
+    const tel = document.getElementById('b-wai-telefono').value.trim();
+    if (tel) guardarTelefonoWhatsApp(waIndividualClienteActual, tel);
+    const msg = document.getElementById('b-wai-mensaje').value.trim();
+    copiarAlPortapapeles(msg, 'Mensaje de cobro copiado.');
+};
+
+window.abrirModalWhatsAppCentro = function (modo) {
+    waEnviadosSesion.clear();
+    abrirModal('modal-wa-centro');
+    cambiarModoWhatsAppCentro(modo || 'cobro');
+};
+
+window.cambiarModoWhatsAppCentro = function (modo) {
+    waCentroModoActual = modo;
+    const btnC = document.getElementById('btn-wac-cobro');
+    const btnA = document.getElementById('btn-wac-aviso');
+    const secAviso = document.getElementById('b-wac-seccion-aviso');
+
+    if (btnC) {
+        btnC.style.background = (modo === 'cobro') ? '#22c55e' : '#334155';
+        btnC.style.color = (modo === 'cobro') ? '#052e16' : '#f8fafc';
+    }
+    if (btnA) {
+        btnA.style.background = (modo === 'aviso') ? '#38bdf8' : '#334155';
+        btnA.style.color = (modo === 'aviso') ? '#0f172a' : '#f8fafc';
+    }
+    if (secAviso) {
+        secAviso.style.display = (modo === 'aviso') ? 'block' : 'none';
+    }
+
+    if (modo === 'aviso') {
+        const ta = document.getElementById('b-wac-aviso-texto');
+        if (ta && !ta.value.trim()) aplicarPlantillaAviso('sabaneta');
+    }
+
+    renderListaWhatsAppCentro();
+};
+
+window.aplicarPlantillaAviso = function (tipo) {
+    const ta = document.getElementById('b-wac-aviso-texto');
+    if (!ta) return;
+    if (tipo === 'sabaneta') {
+        ta.value = '¡Hola! Le avisamos que *mañana estaremos en Sabaneta* entregando bolsas. Si necesita hacer su pedido, avísenos por aquí para apartarlo. 📦';
+    } else if (tipo === 'despacho') {
+        ta.value = '¡Buenos días! *Hoy estaremos despachando pedidos* de bolsas. Si requiere mercancía, escríbanos su pedido por aquí. 🚚📦';
+    } else {
+        ta.value = '¡Hola! Ya estamos tomando pedidos de bolsas para esta semana. Escríbanos qué medidas necesita y con gusto le atendemos. 📦';
+    }
+};
+
+window.copiarTextoAvisoWhatsApp = function () {
+    const txt = (document.getElementById('b-wac-aviso-texto') ? document.getElementById('b-wac-aviso-texto').value : '').trim();
+    if (!txt) return alert('Escribe primero el texto del aviso.');
+    copiarAlPortapapeles(txt, 'Aviso copiado. Puedes pegarlo directo en tu Grupo o Lista de Difusi\u00f3n de WhatsApp.');
+};
+
+window.agregarContactoWhatsApp = function () {
+    const nom = document.getElementById('b-wac-new-nombre').value.trim();
+    const tel = document.getElementById('b-wac-new-tel').value.trim();
+    if (!nom || !tel) return alert('Escribe el nombre del cliente y su tel\u00e9fono.');
+    guardarTelefonoWhatsApp(nom, tel);
+    document.getElementById('b-wac-new-nombre').value = '';
+    document.getElementById('b-wac-new-tel').value = '';
+    renderListaWhatsAppCentro();
+};
+
+function renderListaWhatsAppCentro() {
+    const cont = document.getElementById('b-wac-lista');
+    const ayuda = document.getElementById('b-wac-ayuda');
+    if (!cont) return;
+    cont.innerHTML = '';
+
+    if (waCentroModoActual === 'cobro') {
+        const grupos = obtenerGruposDeudoresActuales().sort(function (a, b) {
+            return b.totalDeuda - a.totalDeuda;
+        });
+
+        if (ayuda) {
+            ayuda.innerText = 'Pulsa "Cobrar" en cada deudor para abrir su WhatsApp con el mensaje listo (se marca ✅ al abrirlo). El teléfono que escribas queda guardado automáticamente.';
+        }
+
+        if (grupos.length === 0) {
+            cont.innerHTML = '<p style="color:#4ade80; text-align:center; padding:14px;">No hay clientes con facturas pendientes.</p>';
+            return;
+        }
+
+        grupos.forEach(function (g) {
+            const enviado = waEnviadosSesion.has('cobro||' + g.clave);
+            const telGuardado = obtenerTelefonoCliente(g.nombreMostrar);
+
+            const row = document.createElement('div');
+            row.className = 'side-ledger-row';
+            row.style.flexWrap = 'wrap';
+            row.innerHTML =
+                '<div style="flex:1; min-width:150px;">' +
+                    '<strong style="color:#fff;">' + escHtml(g.nombreMostrar) + '</strong> ' + badgeMonedaHtml(g.moneda) +
+                    '<small style="display:block; color:#f87171; font-weight:bold;">$' + g.totalDeuda.toFixed(2) + ' (' + g.facturas.length + ' fac.)</small>' +
+                '</div>' +
+                '<div style="display:flex; align-items:center; gap:6px;">' +
+                    '<input type="tel" class="wac-tel-input" value="' + escHtml(telGuardado) + '" placeholder="0412..." style="width:125px; margin-bottom:0; padding:6px 8px; font-size:0.84rem;">' +
+                    '<button class="btn-wac-send" style="background:' + (enviado ? '#334155' : '#22c55e') + '; color:' + (enviado ? '#4ade80' : '#052e16') + '; padding:7px 11px; font-size:0.84rem; white-space:nowrap;">' +
+                        (enviado ? '✅ Abierto' : '💬 Cobrar') +
+                    '</button>' +
+                '</div>';
+
+            const telInput = row.querySelector('.wac-tel-input');
+            telInput.onchange = function () {
+                guardarTelefonoWhatsApp(g.nombreMostrar, telInput.value);
+            };
+            row.querySelector('.btn-wac-send').onclick = function () {
+                const tel = telInput.value.trim();
+                if (tel) guardarTelefonoWhatsApp(g.nombreMostrar, tel);
+                waEnviadosSesion.add('cobro||' + g.clave);
+                abrirUrlWhatsApp(tel, construirMensajeCobro(g));
+                renderListaWhatsAppCentro();
+            };
+
+            cont.appendChild(row);
+        });
+        return;
+    }
+
+    if (ayuda) {
+        ayuda.innerText = 'Envía el aviso uno a uno en 1 clic a tus clientes (o usa "Copiar aviso" arriba para pegarlo en tu Lista de Difusión de WhatsApp):';
+    }
+
+    const mapaClientes = {};
+    const agenda = cargarAgendaWhatsApp();
+    Object.keys(agenda).forEach(function (k) {
+        mapaClientes[k] = { nombre: agenda[k].nombre, telefono: agenda[k].telefono };
+    });
+    bolsasTodasFacturas.forEach(function (f) {
+        const nom = (f.cliente || '').trim();
+        const k = nom.toLowerCase();
+        if (nom && nom !== 'Cliente General' && !mapaClientes[k]) {
+            mapaClientes[k] = { nombre: nom, telefono: obtenerTelefonoCliente(nom) };
+        }
+    });
+    bolsasClientesEspeciales.forEach(function (c) {
+        const nom = (c.nombre || '').trim();
+        const k = nom.toLowerCase();
+        if (nom && !mapaClientes[k]) {
+            mapaClientes[k] = { nombre: nom, telefono: obtenerTelefonoCliente(nom) };
+        }
+    });
+
+    const listaCli = Object.values(mapaClientes).sort(function (a, b) {
+        if (a.telefono && !b.telefono) return -1;
+        if (!a.telefono && b.telefono) return 1;
+        return a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' });
+    });
+
+    if (listaCli.length === 0) {
+        cont.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:14px;">Agrega contactos arriba o registra facturas para ver tus clientes aqu&iacute;.</p>';
+        return;
+    }
+
+    listaCli.forEach(function (cli) {
+        const key = cli.nombre.toLowerCase();
+        const enviado = waEnviadosSesion.has('aviso||' + key);
+
+        const row = document.createElement('div');
+        row.className = 'side-ledger-row';
+        row.style.flexWrap = 'wrap';
+        row.innerHTML =
+            '<div style="flex:1; min-width:140px;"><strong style="color:#fff;">' + escHtml(cli.nombre) + '</strong></div>' +
+            '<div style="display:flex; align-items:center; gap:6px;">' +
+                '<input type="tel" class="wac-tel-input" value="' + escHtml(cli.telefono) + '" placeholder="0412..." style="width:125px; margin-bottom:0; padding:6px 8px; font-size:0.84rem;">' +
+                '<button class="btn-wac-send" style="background:' + (enviado ? '#334155' : '#38bdf8') + '; color:' + (enviado ? '#4ade80' : '#0f172a') + '; padding:7px 11px; font-size:0.84rem; white-space:nowrap;">' +
+                    (enviado ? '✅ Abierto' : '💬 Enviar') +
+                '</button>' +
+            '</div>';
+
+        const telInput = row.querySelector('.wac-tel-input');
+        telInput.onchange = function () {
+            guardarTelefonoWhatsApp(cli.nombre, telInput.value);
+        };
+        row.querySelector('.btn-wac-send').onclick = function () {
+            const txt = (document.getElementById('b-wac-aviso-texto') ? document.getElementById('b-wac-aviso-texto').value : '').trim();
+            if (!txt) return alert('Escribe primero el mensaje del aviso arriba.');
+            const tel = telInput.value.trim();
+            if (tel) guardarTelefonoWhatsApp(cli.nombre, tel);
+            waEnviadosSesion.add('aviso||' + key);
+            abrirUrlWhatsApp(tel, txt);
+            renderListaWhatsAppCentro();
+        };
+
+        cont.appendChild(row);
+    });
+}

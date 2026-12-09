@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sistema de Gestión - ERP</title>
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="stylesheet" href="style.css?v=4">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -185,45 +185,60 @@
                 <button onclick="mostrarPanelBolsas('b-pos')" class="btn-sec" id="btn-nav-b-pos">🛒 Punto de Venta</button>
                 <button onclick="mostrarPanelBolsas('b-inventario')" class="btn-sec" id="btn-nav-b-inventario">📦 Inventario</button>
                 <button onclick="mostrarPanelBolsas('b-deudores')" class="btn-sec" id="btn-nav-b-deudores">👥 Deudores</button>
+                <button onclick="mostrarPanelBolsas('b-historial')" class="btn-sec" id="btn-nav-b-historial">📒 Historial</button>
             </nav>
 
             <!-- 1. DASHBOARD BOLSAS -->
             <section id="b-dashboard" class="b-panel" style="display: none;">
-                <div class="card" style="border-color: #4ade80; text-align: center;">
-                    <small style="color: #94a3b8; font-size: 0.95rem;">DINERO TOTAL EN CAJA</small>
-                    <h1 style="font-size: 2.8rem; color: #4ade80; margin: 6px 0 12px;">$<span id="b-dash-caja">0.00</span></h1>
-                    
+                <div class="card" style="border-color: #facc15; text-align: center;">
+                    <small style="color: #94a3b8; font-size: 0.95rem;">CAPITAL TOTAL CONSOLIDADO (USDT)</small>
+                    <h1 style="font-size: 2.8rem; color: #facc15; margin: 6px 0 8px;">$<span id="b-dash-capital">0.00</span></h1>
+                    <p id="b-dash-desglose" style="color: #94a3b8; font-size: 0.88rem; margin-bottom: 14px;">Inventario + Por Cobrar/Saldos − Por Pagar</p>
+
                     <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-                        <button class="compact-toggle" onclick="toggleDrawerBolsas()">💸 Abonar / Gasto / Compra ▼</button>
-                        <button class="compact-toggle" onclick="abrirModal('modal-sql')">⚡ Consola SQL</button>
+                        <button class="compact-toggle" onclick="toggleDrawerBolsas()">💸 Registrar Gasto / Compra / Abono Proveedor ▼</button>
                     </div>
 
                     <div id="b-dash-drawer" class="compact-drawer">
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;">
-                            <select id="b-mov-tipo">
-                                <option value="GASTO">Gasto (Resta de Caja)</option>
-                                <option value="COMPRA">Compra Mercancía (Resta Caja)</option>
-                                <option value="PAGO_PROVEEDOR">Abono a Proveedor (Resta Caja)</option>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;">
+                            <select id="b-mov-tipo" onchange="toggleTipoMovimientoBolsas()">
+                                <option value="GASTO">Gasto Operativo</option>
+                                <option value="COMPRA">Compra de Mercancía</option>
+                                <option value="PAGO_PROVEEDOR">Abono a Proveedor</option>
                             </select>
-                            <input type="text" id="b-mov-concepto" placeholder="Concepto o Proveedor">
-                            <input type="number" id="b-mov-monto" step="0.01" placeholder="Monto ($)">
+                            <input type="text" id="b-mov-concepto" placeholder="Concepto (ej. Flete, Bolsas)">
+                            <select id="b-mov-proveedor-select" style="display: none;"></select>
+                            <input type="number" id="b-mov-monto" step="0.01" placeholder="Monto">
+                            <select id="b-mov-moneda">
+                                <option value="USDT">USDT ($)</option>
+                                <option value="BCV">BCV ($)</option>
+                            </select>
+                            <input type="date" id="b-mov-fecha" title="Fecha del movimiento">
                         </div>
-                        <button onclick="registrarMovimientoBolsas()" class="btn-main" style="background: #f59e0b;">Guardar Movimiento</button>
+                        <button id="btn-guardar-mov-bolsas" onclick="registrarMovimientoBolsas()" class="btn-main" style="background: #f59e0b;">Guardar Movimiento</button>
                     </div>
                 </div>
 
-                <h3 style="color: #94a3b8; margin-bottom: 10px; font-size: 0.92rem;">RESUMEN DE ESTA SEMANA (Últimos 7 días)</h3>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                    <h3 id="b-resumen-titulo" style="color: #94a3b8; margin: 0; font-size: 0.92rem;">RESUMEN DE ESTA SEMANA (Últimos 7 días · USDT)</h3>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <button onclick="cambiarPeriodoResumenBolsas('semana')" class="compact-toggle" id="btn-res-semana" style="background:#38bdf8; color:#0f172a; padding:6px 12px; font-size:0.84rem;">Semana</button>
+                        <button onclick="cambiarPeriodoResumenBolsas('mes')" class="compact-toggle" id="btn-res-mes" style="padding:6px 12px; font-size:0.84rem;">Mes</button>
+                        <button onclick="cambiarPeriodoResumenBolsas('anio')" class="compact-toggle" id="btn-res-anio" style="padding:6px 12px; font-size:0.84rem;">Año</button>
+                    </div>
+                </div>
                 <div class="grid-stats">
                     <div class="stat-box">
-                        <small>Ventas Semana</small>
+                        <small id="b-lbl-res-ventas">Ventas Semana (USDT)</small>
                         <strong style="color: #38bdf8;">$<span id="b-sem-ventas">0.00</span></strong>
+                        <small id="b-sem-ventas-detalle" style="color:#94a3b8; font-size:0.75rem; margin-top:4px; text-transform:none;"></small>
                     </div>
                     <div class="stat-box">
-                        <small>Compras Semana</small>
+                        <small id="b-lbl-res-compras">Compras Semana (USDT)</small>
                         <strong style="color: #facc15;">$<span id="b-sem-compras">0.00</span></strong>
                     </div>
                     <div class="stat-box">
-                        <small>Gastos Semana</small>
+                        <small id="b-lbl-res-gastos">Gastos Semana (USDT)</small>
                         <strong style="color: #f87171;">$<span id="b-sem-gastos">0.00</span></strong>
                     </div>
                 </div>
@@ -235,6 +250,7 @@
                             <button onclick="cambiarVistaGanancias('cierre')" class="compact-toggle" id="btn-gan-cierre" style="background:#38bdf8; color:#0f172a;">Por Cierre</button>
                             <button onclick="cambiarVistaGanancias('semanal')" class="compact-toggle" id="btn-gan-semanal">Semanal</button>
                             <button onclick="cambiarVistaGanancias('mensual')" class="compact-toggle" id="btn-gan-mensual">Mensual</button>
+                            <button onclick="cambiarVistaGanancias('anual')" class="compact-toggle" id="btn-gan-anual">Anual</button>
                         </div>
                     </div>
 
@@ -247,20 +263,20 @@
                 </div>
 
                 <div class="card">
-                    <div class="card-title">Últimos Movimientos de la Semana</div>
+                    <div class="card-title">Últimos Egresos / Compras / Abonos a Proveedor</div>
                     <div id="b-lista-movimientos"></div>
                 </div>
             </section>
 
-            <!-- 2. PUNTO DE VENTA BOLSAS (NORMAL / ESPECIAL / DIVISA +5%) -->
+            <!-- 2. PUNTO DE VENTA BOLSAS (NORMAL / ESPECIAL / DIVISA EXCLUSIVO CARLOS ALBERTO) -->
             <section id="b-pos" class="b-panel" style="display: none;">
                 <div class="card" style="padding: 14px; border-color: #facc15;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
                         <span style="font-weight: 700; color: #e2e8f0; font-size: 1rem;">Tarifa (Millar / 10 paq.):</span>
                         <div style="display: flex; gap: 6px; flex: 1; min-width: 280px; flex-wrap: wrap;">
-                            <button id="btn-tarifa-normal" onclick="cambiarTarifaBolsas('NORMAL')" style="flex:1; min-width:105px; padding:11px 8px; background:#38bdf8; color:#0f172a; font-size:0.92rem;">📦 Normal (×2)</button>
-                            <button id="btn-tarifa-especial" onclick="cambiarTarifaBolsas('ESPECIAL')" style="flex:1; min-width:105px; padding:11px 8px; background:#334155; color:#f8fafc; font-size:0.92rem;">⭐ Especial (×1.65)</button>
-                            <button id="btn-tarifa-divisa" onclick="cambiarTarifaBolsas('DIVISA')" style="flex:1; min-width:105px; padding:11px 8px; background:#334155; color:#f8fafc; font-size:0.92rem;">💵 Divisa (+5%)</button>
+                            <button id="btn-tarifa-normal" onclick="cambiarTarifaBolsas('NORMAL')" style="flex:1; min-width:105px; padding:11px 8px; background:#38bdf8; color:#0f172a; font-size:0.92rem;">📦 Normal (×2 BCV)</button>
+                            <button id="btn-tarifa-especial" onclick="cambiarTarifaBolsas('ESPECIAL')" style="flex:1; min-width:105px; padding:11px 8px; background:#334155; color:#f8fafc; font-size:0.92rem;">⭐ Especial (×1.65 BCV)</button>
+                            <button id="btn-tarifa-divisa" class="btn-locked" onclick="cambiarTarifaBolsas('DIVISA')" style="flex:1; min-width:130px; padding:11px 8px; background:#334155; color:#f8fafc; font-size:0.88rem;" title="Solo se activa escribiendo Carlos Alberto en el campo Cliente">🔒 Divisa +5% (Carlos A.)</button>
                         </div>
                     </div>
                 </div>
@@ -287,18 +303,31 @@
                         <input type="text" id="b-pos-cliente" list="lista-clientes-especiales-dl" placeholder="Ej: Panadería Carla, Carlos Alberto..." oninput="verificarClienteEspecialAuto(this.value)">
                         <datalist id="lista-clientes-especiales-dl"></datalist>
 
-                        <label>¿Cómo paga?</label>
-                        <select id="b-pos-metodo" onchange="toggleRefPosBolsas()">
-                            <option value="CONTADO">💵 Contado / Pagó ya (Suma a Caja)</option>
-                            <option value="CREDITO">📝 A Crédito / Fiado (Va a Deudores)</option>
-                        </select>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label>Fecha de Factura</label>
+                                <input type="date" id="b-pos-fecha">
+                            </div>
+                            <div>
+                                <label>¿Cómo paga?</label>
+                                <select id="b-pos-metodo" onchange="toggleRefPosBolsas()">
+                                    <option value="CONTADO">💵 Contado (Pagada)</option>
+                                    <option value="CREDITO">📝 A Crédito (Deudores)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <label class="check-row" for="b-pos-historica">
+                            <input type="checkbox" id="b-pos-historica" onchange="toggleFacturaHistoricaBolsas()">
+                            <span>🕒 Factura histórica (no descontar del inventario actual)</span>
+                        </label>
 
                         <div id="b-pos-ref-box" style="background: #0f172a; padding: 10px; border-radius: 8px; margin-bottom: 12px;">
                             <input type="number" id="b-pos-bs" step="0.01" placeholder="Monto en Bs (Opcional, solo referencia)">
                             <input type="text" id="b-pos-nota" placeholder="Ref. Pago Móvil / Nota (Opcional)" style="margin-bottom: 0;">
                         </div>
 
-                        <button onclick="procesarVentaBolsas()" class="btn-main" style="background: #4ade80; font-size: 1.2rem; padding: 16px;">✅ COBRAR / GUARDAR VENTA</button>
+                        <button id="btn-procesar-venta-bolsas" onclick="procesarVentaBolsas()" class="btn-main" style="background: #4ade80; font-size: 1.15rem; padding: 16px;">✅ GUARDAR FACTURA / VENTA</button>
                     </div>
                 </div>
             </section>
@@ -307,8 +336,11 @@
             <section id="b-inventario" class="b-panel" style="display: none;">
                 <div class="card" style="border-color: #facc15;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
-                        <div class="card-title" style="margin: 0; color: #facc15;">💰 Balance de Capital</div>
-                        <button onclick="guardarCorteInventario()" style="background: #facc15; color: #0f172a; padding: 10px 16px;">📸 Guardar Corte de Hoy</button>
+                        <div class="card-title" style="margin: 0; color: #facc15;">💰 Balance de Capital (Todo en USDT)</div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button onclick="copiarReporteCapitalWhatsApp()" style="background: #22c55e; color: #052e16; padding: 10px 14px; font-size: 0.9rem;">📋 Reporte WhatsApp</button>
+                            <button id="btn-guardar-corte-bolsas" onclick="guardarCorteInventario()" style="background: #facc15; color: #0f172a; padding: 10px 16px; font-size: 0.9rem;">📸 Guardar Corte de Hoy</button>
+                        </div>
                     </div>
                     <div class="grid-stats" style="margin-bottom: 0;">
                         <div class="stat-box" style="background: #0f172a;">
@@ -316,19 +348,15 @@
                             <strong style="color: #38bdf8;">$<span id="b-cap-inv">0.00</span></strong>
                         </div>
                         <div class="stat-box" style="background: #0f172a;">
-                            <small>+ Caja</small>
-                            <strong style="color: #a78bfa;">$<span id="b-cap-caja">0.00</span></strong>
-                        </div>
-                        <div class="stat-box" style="background: #0f172a;">
-                            <small>+ Por Cobrar</small>
+                            <small>+ Por Cobrar y Saldos (USDT)</small>
                             <strong style="color: #4ade80;">$<span id="b-cap-medeben">0.00</span></strong>
                         </div>
                         <div class="stat-box" style="background: #0f172a;">
-                            <small>- Por Pagar</small>
+                            <small>− Por Pagar (USDT)</small>
                             <strong style="color: #f87171;">$<span id="b-cap-debo">0.00</span></strong>
                         </div>
                         <div class="stat-box" style="background: #0f172a; border-color: #facc15;">
-                            <small>= CAPITAL</small>
+                            <small>= CAPITAL (USDT)</small>
                             <strong style="color: #facc15;">$<span id="b-cap-total">0.00</span></strong>
                         </div>
                     </div>
@@ -336,34 +364,42 @@
 
                 <div class="card" style="border-color: #38bdf8; padding: 14px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-                        <span style="font-weight:700; color:#38bdf8;">💱 Tasas (Costo USDT → Venta BCV):</span>
+                        <div>
+                            <span style="font-weight:700; color:#38bdf8;">💱 Tasas de Referencia (Solo Balance y Costos):</span>
+                            <small style="display:block; color:#94a3b8; font-size:0.78rem;">No modifica tus precios de venta; los precios se ajustan manualmente.</small>
+                        </div>
                         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                             <span style="color:#94a3b8; font-size:0.9rem;">USDT:</span>
                             <input type="number" id="b-tasa-usdt" step="0.01" value="1090" style="width:95px; margin-bottom:0; padding:8px;">
                             <span style="color:#94a3b8; font-size:0.9rem;">BCV:</span>
                             <input type="number" id="b-tasa-bcv" step="0.01" value="922" style="width:95px; margin-bottom:0; padding:8px;">
-                            <button onclick="actualizarTasasYPrecios()" style="background: #38bdf8; color: #0f172a; padding: 9px 14px;">🔄 Recalcular Precios</button>
+                            <button id="btn-guardar-tasas-bolsas" onclick="actualizarTasasBolsas()" style="background: #38bdf8; color: #0f172a; padding: 9px 14px;">💾 Guardar Tasas</button>
                         </div>
                     </div>
                 </div>
 
                 <div class="inv-excel-layout">
                     <div class="card">
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
                             <div class="card-title" style="margin: 0;">📦 Inventario (Orden Excel · Millares)</div>
-                            <button onclick="agregarFilaInventarioBolsas()" style="background: #38bdf8; color: #0f172a; padding: 8px 14px;">➕ Producto</button>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                <button id="btn-guardar-todos-inv" onclick="guardarTodosCambiosInventario()" disabled style="background: #334155; color: #94a3b8; padding: 8px 13px; font-size: 0.88rem;">💾 Sin cambios</button>
+                                <button onclick="abrirModalNuevoProductoBolsas()" style="background: #38bdf8; color: #0f172a; padding: 8px 12px; font-size: 0.88rem;">➕ Producto</button>
+                                <button onclick="exportarInventarioExcel()" style="background: #10b981; color: #052e16; padding: 8px 12px; font-size: 0.88rem;">📥 Excel</button>
+                                <button onclick="abrirModalEliminarProductoBolsas()" style="background: #334155; color: #fca5a5; padding: 8px 10px; font-size: 0.85rem;" title="Eliminar un producto del inventario">🗑️</button>
+                            </div>
                         </div>
+                        <input type="text" id="b-inv-buscar" placeholder="🔍 Filtrar producto en la tabla..." oninput="filtrarTablaInventarioBolsas()" style="margin-bottom: 10px; padding: 9px 12px; font-size: 0.92rem;">
                         <div class="table-wrap">
                             <table class="inv-table">
                                 <thead>
                                     <tr>
                                         <th>Producto</th>
-                                        <th style="width: 85px;">Costo</th>
-                                        <th style="width: 85px;">Normal</th>
-                                        <th style="width: 85px;">Especial</th>
-                                        <th style="width: 78px;">Inv.</th>
-                                        <th style="width: 88px;">Total</th>
-                                        <th style="width: 86px;">Acción</th>
+                                        <th style="width: 90px;">Costo USDT</th>
+                                        <th style="width: 90px;">Normal BCV</th>
+                                        <th style="width: 90px;">Esp. BCV</th>
+                                        <th style="width: 82px;">Inv. (M)</th>
+                                        <th style="width: 92px;">Total USDT</th>
                                     </tr>
                                 </thead>
                                 <tbody id="b-tabla-inventario"></tbody>
@@ -374,23 +410,30 @@
                     <div>
                         <div class="card" style="border-color: #4ade80;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                                <div class="card-title" style="margin: 0; color: #4ade80;">📥 POR COBRAR</div>
-                                <strong style="color: #4ade80; font-size: 1.15rem;">$<span id="b-box-porcobrar-total">0.00</span></strong>
+                                <div class="card-title" style="margin: 0; color: #4ade80;">📥 POR COBRAR Y SALDOS</div>
+                                <strong style="color: #4ade80; font-size: 1.15rem;">$<span id="b-box-porcobrar-total">0.00</span> <small style="font-size:0.72rem; color:#94a3b8;">USDT</small></strong>
                             </div>
 
                             <div class="side-ledger-row" style="border: 1px solid #38bdf8;">
                                 <div>
                                     <strong style="color: #38bdf8;">📄 FACTURAS CLIENTES</strong>
-                                    <small style="display:block; color:#94a3b8; font-size:0.78rem;">Automático desde pestaña Deudores</small>
+                                    <small id="b-facturas-clientes-detalle" style="display:block; color:#94a3b8; font-size:0.76rem;">Automático desde Deudores</small>
                                 </div>
-                                <strong style="color: #38bdf8;">$<span id="b-facturas-clientes-total">0.00</span></strong>
+                                <div style="text-align:right;">
+                                    <strong style="color: #38bdf8;">$<span id="b-facturas-clientes-total">0.00</span></strong>
+                                    <small style="display:block; color:#94a3b8; font-size:0.7rem;">USDT</small>
+                                </div>
                             </div>
 
                             <div id="b-lista-por-cobrar"></div>
 
-                            <div style="display: flex; gap: 6px; margin-top: 10px;">
-                                <input type="text" id="b-pc-concepto" placeholder="Cuenta externa (ej. Tinas)" style="flex: 2; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                                <input type="number" id="b-pc-monto" step="0.01" placeholder="$" style="flex: 1; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                            <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
+                                <input type="text" id="b-pc-concepto" placeholder="Ej: Banco, Binance, Tinas..." style="flex: 2; min-width: 110px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <input type="number" id="b-pc-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 70px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <select id="b-pc-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
+                                    <option value="USDT">USDT</option>
+                                    <option value="BCV">BCV</option>
+                                </select>
                                 <button onclick="agregarPorCobrarExterno()" style="background: #4ade80; color: #0f172a; padding: 8px 12px;">+</button>
                             </div>
                         </div>
@@ -398,20 +441,24 @@
                         <div class="card" style="border-color: #f87171;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                                 <div class="card-title" style="margin: 0; color: #f87171;">📤 POR PAGAR</div>
-                                <strong style="color: #f87171; font-size: 1.15rem;">$<span id="b-box-porpagar-total">0.00</span></strong>
+                                <strong style="color: #f87171; font-size: 1.15rem;">$<span id="b-box-porpagar-total">0.00</span> <small style="font-size:0.72rem; color:#94a3b8;">USDT</small></strong>
                             </div>
 
                             <div id="b-lista-proveedores"></div>
 
-                            <div style="display: flex; gap: 6px; margin-top: 10px;">
-                                <input type="text" id="b-prov-nombre" placeholder="Proveedor" style="flex: 2; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                                <input type="number" id="b-prov-monto" step="0.01" placeholder="$" style="flex: 1; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                            <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
+                                <input type="text" id="b-prov-nombre" placeholder="Proveedor" style="flex: 2; min-width: 110px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <input type="number" id="b-prov-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 70px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <select id="b-prov-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
+                                    <option value="USDT">USDT</option>
+                                    <option value="BCV">BCV</option>
+                                </select>
                                 <button onclick="guardarProveedorBolsas()" style="background: #f87171; color: #fff; padding: 8px 12px;">+</button>
                             </div>
                         </div>
 
                         <div class="card" style="border-color: #facc15;">
-                            <div class="card-title" style="color: #facc15; font-size: 1rem;">⭐ Clientes Tarifa Especial</div>
+                            <div class="card-title" style="color: #facc15; font-size: 1rem;">⭐ Clientes Tarifa Especial (×1.65 BCV)</div>
                             <div style="display: flex; gap: 6px; margin-bottom: 10px;">
                                 <input type="text" id="b-esp-cliente-nombre" placeholder="Nombre del cliente" style="flex: 1; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
                                 <button onclick="agregarClienteEspecial()" style="background: #facc15; color: #0f172a; padding: 8px 12px;">+</button>
@@ -427,12 +474,55 @@
                 </div>
             </section>
 
-            <!-- 4. DEUDORES BOLSAS (FIFO DESPLEGABLE) -->
+            <!-- 4. DEUDORES BOLSAS (FIFO DESPLEGABLE + WHATSAPP) -->
             <section id="b-deudores" class="b-panel" style="display: none;">
                 <div class="card">
-                    <div class="card-title">👥 Deudores (Facturas Pendientes a Clientes)</div>
-                    <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 14px;">Toca la flecha de un cliente para ver sus facturas pendientes (fecha, producto, cantidad y total). Los abonos descuentan primero la más vieja.</p>
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+                        <div class="card-title" style="margin: 0;">👥 Deudores (Facturas Pendientes a Clientes)</div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button onclick="abrirModalWhatsAppCentro('cobro')" style="background: #22c55e; color: #052e16; padding: 8px 12px; font-size: 0.86rem;">💬 Cobro General</button>
+                            <button onclick="abrirModalWhatsAppCentro('aviso')" style="background: #38bdf8; color: #0f172a; padding: 8px 12px; font-size: 0.86rem;">📢 Avisos Clientes</button>
+                            <button onclick="copiarListaDeudoresWhatsApp()" style="background: #334155; color: #f8fafc; padding: 8px 12px; font-size: 0.86rem;">📋 Copiar Lista</button>
+                            <button onclick="exportarDeudoresExcel()" style="background: #10b981; color: #052e16; padding: 8px 12px; font-size: 0.86rem;">📥 Excel</button>
+                        </div>
+                    </div>
+                    <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px;">Toca la flecha de un cliente para ver sus facturas pendientes. Al abonar o cancelar, se descuenta primero la factura más antigua.</p>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
+                        <input type="text" id="b-deudores-buscar" placeholder="🔍 Buscar cliente..." oninput="renderDeudoresBolsas()" style="flex: 2; min-width: 170px; margin-bottom: 0; padding: 9px 12px; font-size: 0.92rem;">
+                        <select id="b-deudores-orden" onchange="renderDeudoresBolsas()" style="flex: 1; min-width: 185px; margin-bottom: 0; padding: 9px 10px; font-size: 0.92rem;">
+                            <option value="MONTO_DESC">💰 Mayor monto primero</option>
+                            <option value="MONTO_ASC">💰 Menor monto primero</option>
+                            <option value="ALFA">🔤 Alfabético (A → Z)</option>
+                            <option value="FECHA_ASC">📅 Fecha (más antigua)</option>
+                            <option value="FECHA_DESC">📅 Fecha (más reciente)</option>
+                        </select>
+                    </div>
                     <div id="b-lista-deudores"></div>
+                </div>
+            </section>
+
+            <!-- 5. HISTORIAL BOLSAS (FACTURAS, ABONOS Y MOVIMIENTOS) -->
+            <section id="b-historial" class="b-panel" style="display: none;">
+                <div class="card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+                        <div class="card-title" style="margin: 0; color: #38bdf8;">📒 Historial de Facturas y Abonos</div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button onclick="cambiarSubtabHistorialBolsas('facturas')" class="compact-toggle" id="btn-hist-facturas" style="background:#38bdf8; color:#0f172a;">📄 Facturas</button>
+                            <button onclick="cambiarSubtabHistorialBolsas('abonos')" class="compact-toggle" id="btn-hist-abonos">💵 Abonos</button>
+                            <button onclick="cambiarSubtabHistorialBolsas('movimientos')" class="compact-toggle" id="btn-hist-movimientos">💸 Gastos/Compras</button>
+                        </div>
+                    </div>
+
+                    <div id="b-hist-filtros-facturas" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+                        <input type="text" id="b-hist-buscar" placeholder="🔍 Buscar por cliente o producto..." oninput="renderHistorialBolsas()" style="flex: 2; min-width: 180px; margin-bottom: 0; padding: 9px 12px; font-size: 0.92rem;">
+                        <select id="b-hist-estado" onchange="renderHistorialBolsas()" style="flex: 1; min-width: 140px; margin-bottom: 0; padding: 9px 10px; font-size: 0.92rem;">
+                            <option value="TODAS">Todas las facturas</option>
+                            <option value="PAGADAS">Solo pagadas</option>
+                            <option value="PENDIENTES">Solo pendientes</option>
+                        </select>
+                    </div>
+
+                    <div id="b-hist-contenido"></div>
                 </div>
             </section>
         </div>
@@ -486,16 +576,188 @@
     <div id="modal-abono-bolsas" class="modal-bg">
         <div class="modal-content">
             <h3 style="color: #4ade80; margin-bottom: 10px;">Abonar a <span id="b-abono-cliente"></span></h3>
-            <p style="color: #94a3b8; margin-bottom: 12px; font-size: 0.9rem;">Deuda total: <b style="color: #fff;">$<span id="b-abono-max">0.00</span></b></p>
-            <label>Monto a abonar ($)</label>
-            <input type="number" id="b-abono-usd" step="0.01" placeholder="Ej: 20.00">
+            <p style="color: #94a3b8; margin-bottom: 12px; font-size: 0.9rem;">
+                Deuda pendiente: <b style="color: #fff;">$<span id="b-abono-max">0.00</span></b>
+                <span id="b-abono-moneda-badge" class="badge-moneda badge-bcv">BCV</span>
+            </p>
+            <div style="display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px;">
+                <div style="flex: 1;">
+                    <label>Monto a abonar (<span id="b-abono-moneda-lbl">BCV</span> $)</label>
+                    <input type="number" id="b-abono-usd" step="0.01" placeholder="Ej: 20.00" style="margin-bottom: 0;">
+                </div>
+                <button type="button" onclick="llenarAbonoTotalBolsas()" style="background: #334155; color: #4ade80; padding: 12px 12px; font-size: 0.85rem; white-space: nowrap;">Pagar todo</button>
+            </div>
             <label>Monto en Bs (Solo referencial, opcional)</label>
             <input type="number" id="b-abono-bs" step="0.01" placeholder="Ej: 1500.00">
             <label>Nota / Referencia (Opcional)</label>
             <input type="text" id="b-abono-nota" placeholder="Ej: PM 4589">
             <div class="modal-btn-row">
-                <button onclick="confirmarAbonoBolsas()" class="btn-main" style="background: #4ade80; flex: 1;">Aplicar Abono</button>
+                <button id="btn-confirmar-abono-bolsas" onclick="confirmarAbonoBolsas()" class="btn-main" style="background: #4ade80; flex: 1;">Aplicar Abono</button>
                 <button onclick="cerrarModal('modal-abono-bolsas')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALES EXCLUSIVOS BOLSAS: NUEVO PRODUCTO Y EDITAR CUENTA -->
+    <div id="modal-nuevo-prod-bolsas" class="modal-bg">
+        <div class="modal-content">
+            <h3 style="color: #38bdf8; margin-bottom: 12px;">➕ Nuevo Producto (Bolsas)</h3>
+            <label>Nombre de la bolsa / producto</label>
+            <input type="text" id="b-new-nombre" placeholder="Ej: Bolsa 2kg Negra">
+            <label>Categoría</label>
+            <input type="text" id="b-new-categoria" list="b-categorias-dl" placeholder="Elige o escribe una categoría">
+            <datalist id="b-categorias-dl"></datalist>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                    <label>Costo por millar (USDT $)</label>
+                    <input type="number" id="b-new-costo" step="0.01" value="0" oninput="recalcularSugeridosNuevoProd()">
+                </div>
+                <div>
+                    <label>Existencia inicial (Millares)</label>
+                    <input type="number" id="b-new-cant" step="0.1" value="0">
+                </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                    <label>Precio Normal (BCV $)</label>
+                    <input type="number" id="b-new-venta" step="0.01" value="0">
+                </div>
+                <div>
+                    <label>Precio Especial (BCV $)</label>
+                    <input type="number" id="b-new-especial" step="0.01" value="0">
+                </div>
+            </div>
+            <div class="modal-btn-row">
+                <button id="btn-crear-prod-bolsas" onclick="crearProductoBolsas()" class="btn-main" style="background: #4ade80; flex: 1;">Guardar Producto</button>
+                <button onclick="cerrarModal('modal-nuevo-prod-bolsas')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-editar-cuenta-bolsas" class="modal-bg">
+        <div class="modal-content">
+            <h3 id="b-edit-cuenta-titulo" style="color: #38bdf8; margin-bottom: 12px;">Editar Cuenta</h3>
+            <label>Concepto / Nombre</label>
+            <input type="text" id="b-edit-cuenta-nombre">
+            <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px;">
+                <div>
+                    <label>Monto ($)</label>
+                    <input type="number" id="b-edit-cuenta-monto" step="0.01">
+                </div>
+                <div>
+                    <label>Moneda</label>
+                    <select id="b-edit-cuenta-moneda">
+                        <option value="USDT">USDT</option>
+                        <option value="BCV">BCV</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-btn-row">
+                <button id="btn-guardar-edit-cuenta" onclick="guardarEdicionCuentaBolsas()" class="btn-main" style="background: #4ade80; flex: 1;">Guardar</button>
+                <button onclick="cerrarModal('modal-editar-cuenta-bolsas')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-abono-prov-bolsas" class="modal-bg">
+        <div class="modal-content">
+            <h3 style="color: #38bdf8; margin-bottom: 10px;">💸 Abonar a <span id="b-aprov-nombre"></span></h3>
+            <p style="color: #94a3b8; margin-bottom: 12px; font-size: 0.9rem;">
+                Deuda actual: <b style="color: #fff;">$<span id="b-aprov-max">0.00</span></b>
+                <span id="b-aprov-moneda-badge" class="badge-moneda badge-usdt">USDT</span>
+            </p>
+            <div style="display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px;">
+                <div style="flex: 1;">
+                    <label>Monto a abonar (<span id="b-aprov-moneda-lbl">USDT</span> $)</label>
+                    <input type="number" id="b-aprov-monto" step="0.01" placeholder="Ej: 150.00" style="margin-bottom: 0;">
+                </div>
+                <button type="button" onclick="llenarAbonoTotalProveedor()" style="background: #334155; color: #4ade80; padding: 12px 12px; font-size: 0.85rem; white-space: nowrap;">Pagar todo</button>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                    <label>Moneda del pago</label>
+                    <select id="b-aprov-moneda">
+                        <option value="USDT">USDT ($)</option>
+                        <option value="BCV">BCV ($)</option>
+                    </select>
+                </div>
+                <div>
+                    <label>Fecha del abono</label>
+                    <input type="date" id="b-aprov-fecha">
+                </div>
+            </div>
+            <label>Nota / Referencia (Opcional)</label>
+            <input type="text" id="b-aprov-nota" placeholder="Ej: Binance, Efectivo, Transferencia...">
+            <div class="modal-btn-row">
+                <button id="btn-confirmar-abono-prov" onclick="confirmarAbonoProveedor()" class="btn-main" style="background: #4ade80; flex: 1;">Registrar Abono</button>
+                <button onclick="cerrarModal('modal-abono-prov-bolsas')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-eliminar-prod-bolsas" class="modal-bg">
+        <div class="modal-content">
+            <h3 style="color: #f87171; margin-bottom: 10px;">🗑️ Eliminar Producto del Inventario</h3>
+            <p style="color: #94a3b8; font-size: 0.88rem; margin-bottom: 12px;">Selecciona el producto que deseas eliminar definitivamente. Así evitas borrar filas por accidente al editar la tabla.</p>
+            <label>Producto a eliminar</label>
+            <select id="b-del-prod-select"></select>
+            <div class="modal-btn-row">
+                <button id="btn-confirmar-del-prod" onclick="confirmarEliminarProductoBolsas()" class="btn-main" style="background: #ef4444; color: #fff; flex: 1;">Eliminar Producto</button>
+                <button onclick="cerrarModal('modal-eliminar-prod-bolsas')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-wa-individual" class="modal-bg">
+        <div class="modal-content" style="max-width: 500px;">
+            <h3 style="color: #22c55e; margin-bottom: 10px;">💬 Cobrar por WhatsApp — <span id="b-wai-cliente"></span></h3>
+            <label>Teléfono WhatsApp (Ej: 04121234567 o 584121234567)</label>
+            <input type="tel" id="b-wai-telefono" placeholder="0412-0000000">
+            <label>Mensaje de cobro (puedes editarlo antes de enviar)</label>
+            <textarea id="b-wai-mensaje" rows="7" style="resize: vertical; font-size: 0.92rem;"></textarea>
+            <div class="modal-btn-row" style="flex-wrap: wrap;">
+                <button onclick="enviarWhatsAppIndividual()" class="btn-main" style="background: #22c55e; color: #052e16; flex: 1.4;">💬 Abrir WhatsApp</button>
+                <button onclick="copiarMensajeWhatsAppIndividual()" style="background: #334155; color: #fff; padding: 12px; flex: 1;">📋 Copiar</button>
+                <button onclick="cerrarModal('modal-wa-individual')" class="btn-cancel" style="flex: 0.8;">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-wa-centro" class="modal-bg">
+        <div class="modal-content" style="max-width: 600px; max-height: 88vh; overflow-y: auto;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
+                <h3 style="color: #22c55e; margin: 0;">💬 Centro de WhatsApp</h3>
+                <div style="display: flex; gap: 6px;">
+                    <button id="btn-wac-cobro" onclick="cambiarModoWhatsAppCentro('cobro')" class="compact-toggle" style="padding: 7px 11px; font-size: 0.85rem;">💰 Cobro Deudores</button>
+                    <button id="btn-wac-aviso" onclick="cambiarModoWhatsAppCentro('aviso')" class="compact-toggle" style="padding: 7px 11px; font-size: 0.85rem;">📢 Avisos Clientes</button>
+                </div>
+            </div>
+
+            <div id="b-wac-seccion-aviso" style="display: none; margin-bottom: 14px;">
+                <label>Plantillas rápidas:</label>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+                    <button type="button" onclick="aplicarPlantillaAviso('sabaneta')" class="qty-pill">📍 Mañana en Sabaneta</button>
+                    <button type="button" onclick="aplicarPlantillaAviso('despacho')" class="qty-pill">🚚 Hoy despachando</button>
+                    <button type="button" onclick="aplicarPlantillaAviso('pedidos')" class="qty-pill">📦 Tomando pedidos</button>
+                </div>
+                <textarea id="b-wac-aviso-texto" rows="4" placeholder="Escribe el aviso para tus clientes..." style="margin-bottom: 8px; font-size: 0.92rem;"></textarea>
+                <button type="button" onclick="copiarTextoAvisoWhatsApp()" style="background: #38bdf8; color: #0f172a; padding: 9px 14px; font-size: 0.88rem; width: 100%; margin-bottom: 12px;">📋 Copiar aviso (para pegar en Grupo o Lista de Difusión)</button>
+
+                <div style="background: #0f172a; padding: 10px; border-radius: 8px; margin-bottom: 10px;">
+                    <small style="color: #94a3b8; display: block; margin-bottom: 6px;">Agregar contacto a la agenda de WhatsApp:</small>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <input type="text" id="b-wac-new-nombre" placeholder="Nombre cliente" style="flex: 1.3; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.88rem;">
+                        <input type="tel" id="b-wac-new-tel" placeholder="04121234567" style="flex: 1; min-width: 110px; margin-bottom: 0; padding: 8px; font-size: 0.88rem;">
+                        <button type="button" onclick="agregarContactoWhatsApp()" style="background: #4ade80; color: #0f172a; padding: 8px 12px; font-size: 0.88rem;">+ Guardar</button>
+                    </div>
+                </div>
+            </div>
+
+            <p id="b-wac-ayuda" style="color: #94a3b8; font-size: 0.83rem; margin-bottom: 10px;"></p>
+            <div id="b-wac-lista" style="max-height: 300px; overflow-y: auto; margin-bottom: 12px;"></div>
+
+            <div class="modal-btn-row">
+                <button onclick="cerrarModal('modal-wa-centro')" class="btn-cancel">Cerrar</button>
             </div>
         </div>
     </div>
@@ -514,7 +776,7 @@
     </div>
 
     <script src="app.js?v=22"></script>
-    <script src="bolsas.js?v=5"></script>
+    <script src="bolsas.js?v=9"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';
