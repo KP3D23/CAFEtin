@@ -190,9 +190,125 @@ function setBtnLoading(btnId, loading, textoCargando) {
 }
 
 /* =========================================================
-   1. INICIALIZACION Y NAVEGACION
+   1. INICIALIZACION, ROLES Y NAVEGACION
    ========================================================= */
+function esVendedorBolsas() {
+    return typeof currentRole !== 'undefined' && currentRole === 'BOLSAS_VENDEDOR';
+}
+
+function esJefeBolsas() {
+    return !esVendedorBolsas();
+}
+
+function obtenerNombreUsuarioBolsas() {
+    if (typeof currentUser !== 'undefined' && currentUser && currentUser.email) {
+        return currentUser.email.split('@')[0];
+    }
+    return 'Usuario';
+}
+
+function parsearMetaAbono(abono) {
+    const rawNota = String((abono && abono.nota_ref) || '');
+    let estado = (abono && abono.estado) ? String(abono.estado).toUpperCase() : '';
+    let cobradoPor = (abono && abono.cobrado_por) ? String(abono.cobrado_por).trim() : '';
+    let moneda = (abono && (abono.moneda === 'USDT' || abono.moneda === 'BCV')) ? abono.moneda : '';
+    let motivoRechazo = (abono && abono.motivo_rechazo) ? String(abono.motivo_rechazo).trim() : '';
+
+    if (!estado) {
+        if (/\[PENDIENTE\]/i.test(rawNota)) estado = 'PENDIENTE';
+        else if (/\[RECHAZADO\]/i.test(rawNota)) estado = 'RECHAZADO';
+        else estado = 'APROBADO';
+    }
+
+    if (!cobradoPor) {
+        const mPor = rawNota.match(/\[Por:\s*([^\]]+)\]/i);
+        if (mPor) cobradoPor = mPor[1].trim();
+    }
+
+    if (!moneda) {
+        if (/\[USDT\]/i.test(rawNota)) moneda = 'USDT';
+        else moneda = 'BCV';
+    }
+
+    if (!motivoRechazo) {
+        const mMot = rawNota.match(/\[Motivo:\s*([^\]]+)\]/i);
+        if (mMot) motivoRechazo = mMot[1].trim();
+    }
+
+    const notaLimpia = rawNota
+        .replace(/\s*\[(PENDIENTE|APROBADO|RECHAZADO|BCV|USDT)\]/gi, '')
+        .replace(/\s*\[Por:\s*[^\]]+\]/gi, '')
+        .replace(/\s*\[Motivo:\s*[^\]]+\]/gi, '')
+        .trim();
+
+    return {
+        estado: estado,
+        cobradoPor: cobradoPor,
+        moneda: moneda,
+        motivoRechazo: motivoRechazo,
+        notaLimpia: notaLimpia
+    };
+}
+
+function obtenerVendedorFactura(fac) {
+    if (fac && fac.vendedor) return String(fac.vendedor).trim();
+    const rawNota = String((fac && fac.nota_ref) || '');
+    const m = rawNota.match(/\[Vend:\s*([^\]]+)\]/i);
+    return m ? m[1].trim() : '';
+}
+
+function limpiarNotaFactura(nota) {
+    return String(nota || '').replace(/\s*\[Vend:\s*[^\]]+\]/gi, '').trim();
+}
+
+function extraerMetaMovimiento(m) {
+    const raw = String((m && m.concepto) || '');
+    const infoMon = extraerInfoMoneda(raw, m ? m.moneda : null, 'USDT');
+    let registradoPor = (m && m.registrado_por) ? String(m.registrado_por).trim() : '';
+    let limpio = infoMon.textoLimpio;
+    const matchPor = limpio.match(/\s*\[Por:\s*([^\]]+)\]/i);
+    if (matchPor) {
+        if (!registradoPor) registradoPor = matchPor[1].trim();
+        limpio = limpio.replace(/\s*\[Por:\s*[^\]]+\]/gi, '').trim();
+    }
+    return {
+        textoLimpio: limpio,
+        moneda: infoMon.moneda,
+        registradoPor: registradoPor
+    };
+}
+
+function aplicarPermisosRolBolsas() {
+    const esVend = esVendedorBolsas();
+    const btnInv = document.getElementById('btn-nav-b-inventario');
+    const btnAprob = document.getElementById('btn-nav-b-aprobaciones');
+    const accJefe = document.getElementById('b-dash-acciones-jefe');
+    const btnDrawer = document.getElementById('btn-toggle-drawer-bolsas');
+    const selTipoMov = document.getElementById('b-mov-tipo');
+    const alertaAprob = document.getElementById('b-alerta-aprobaciones');
+
+    if (btnInv) btnInv.style.display = esVend ? 'none' : '';
+    if (btnAprob) btnAprob.style.display = esVend ? 'none' : '';
+    if (accJefe) accJefe.style.display = 'block';
+    if (btnDrawer) {
+        btnDrawer.innerText = esVend
+            ? '💸 Registrar Gasto ▼'
+            : '💸 Registrar Gasto / Compra / Abono Proveedor ▼';
+    }
+    if (selTipoMov) {
+        Array.from(selTipoMov.options).forEach(function (opt) {
+            if (opt.value !== 'GASTO') {
+                opt.hidden = esVend;
+                opt.disabled = esVend;
+            }
+        });
+        if (esVend) selTipoMov.value = 'GASTO';
+    }
+    if (esVend && alertaAprob) alertaAprob.style.display = 'none';
+}
+
 window.iniciarModuloBolsas = function () {
+    aplicarPermisosRolBolsas();
     inicializarFechaPosBolsas();
     mostrarPanelBolsas('b-dashboard');
     cargarTodoBolsas();
@@ -206,6 +322,10 @@ function inicializarFechaPosBolsas() {
 }
 
 window.mostrarPanelBolsas = function (panelId) {
+    if (esVendedorBolsas() && (panelId === 'b-inventario' || panelId === 'b-aprobaciones')) {
+        panelId = 'b-dashboard';
+    }
+
     document.querySelectorAll('.b-panel').forEach(function (p) {
         p.style.display = 'none';
     });
@@ -226,12 +346,16 @@ window.mostrarPanelBolsas = function (panelId) {
         inicializarFechaPosBolsas();
         actualizarEstadoBotonDivisa();
     }
+    if (panelId === 'b-aprobaciones') {
+        renderAprobacionesBolsas();
+    }
     if (panelId === 'b-historial') {
         renderHistorialBolsas();
     }
 };
 
 window.cargarTodoBolsas = async function () {
+    aplicarPermisosRolBolsas();
     await cargarConfigTasasBolsas();
     await Promise.all([
         cargarInventarioBolsas(),
@@ -243,6 +367,8 @@ window.cargarTodoBolsas = async function () {
     recalcularCapitalBolsas(false);
     await cargarCortesInventario();
     await cargarDashboardBolsas();
+    renderDeudoresBolsas();
+    renderAprobacionesBolsas();
     renderHistorialBolsas();
 };
 
@@ -440,11 +566,12 @@ async function cargarDashboardBolsas() {
 
         ultMovs.forEach(function (m) {
             const fechaStr = new Date(m.fecha).toLocaleDateString('es-VE');
-            const info = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            const info = extraerMetaMovimiento(m);
             const montoOrig = parseNum(m.monto);
             const equivHtml = info.moneda === 'BCV'
                 ? '<small style="display:block; color:#94a3b8; font-size:0.76rem;">&approx; $' + convertirAUsdt(montoOrig, 'BCV').toFixed(2) + ' USDT</small>'
                 : '';
+            const quienTxt = info.registradoPor ? (' &middot; <small style="color:#cbd5e1;">👤 ' + escHtml(info.registradoPor) + '</small>') : '';
 
             let badgeColor = '#f87171';
             let etiqueta = 'GASTO';
@@ -455,7 +582,7 @@ async function cargarDashboardBolsas() {
                 '<div class="historial-item" style="border-left-color: ' + badgeColor + '; display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
                     '<div>' +
                         '<small style="color:' + badgeColor + '; font-weight:bold;">' + etiqueta + '</small> &middot; ' +
-                        '<small style="color:#94a3b8;">' + fechaStr + '</small> ' +
+                        '<small style="color:#94a3b8;">' + fechaStr + '</small>' + quienTxt + ' ' +
                         badgeMonedaHtml(info.moneda) + '<br>' +
                         '<strong style="color:#fff;">' + escHtml(info.textoLimpio) + '</strong>' +
                     '</div>' +
@@ -683,10 +810,11 @@ function renderGananciasDashboard() {
 }
 
 window.registrarMovimientoBolsas = async function () {
-    const tipo = document.getElementById('b-mov-tipo').value;
+    const tipo = esVendedorBolsas() ? 'GASTO' : document.getElementById('b-mov-tipo').value;
     const monto = parseNum(document.getElementById('b-mov-monto').value);
     const moneda = document.getElementById('b-mov-moneda') ? document.getElementById('b-mov-moneda').value : 'USDT';
     const fechaInput = document.getElementById('b-mov-fecha') ? document.getElementById('b-mov-fecha').value : '';
+    const usuarioActual = obtenerNombreUsuarioBolsas();
 
     let concepto = '';
     let provSeleccionado = null;
@@ -713,13 +841,22 @@ window.registrarMovimientoBolsas = async function () {
             payloadMov.fecha = fechaInput + 'T12:00:00';
         }
 
-        const resMov = await dbInsertConMoneda(
+        let resMov = await dbInsertConMoneda(
             'bolsas_movimientos',
-            payloadMov,
+            Object.assign({}, payloadMov, { registrado_por: usuarioActual }),
             'concepto',
             moneda,
             false
         );
+        if (resMov.error && (resMov.error.code === 'PGRST204' || String(resMov.error.message || '').toLowerCase().indexOf('registrado_por') !== -1)) {
+            resMov = await dbInsertConMoneda(
+                'bolsas_movimientos',
+                Object.assign({}, payloadMov, { concepto: concepto + ' [Por: ' + usuarioActual + ']' }),
+                'concepto',
+                moneda,
+                false
+            );
+        }
         if (resMov.error) throw resMov.error;
 
         if (tipo === 'PAGO_PROVEEDOR' && provSeleccionado) {
@@ -1099,6 +1236,7 @@ window.procesarVentaBolsas = async function () {
         if (tarifaActivaBolsas === 'DIVISA') etiquetaTarifa = ' [Divisa +5%]';
         if (historica) etiquetaTarifa += ' [Hist.]';
 
+        const vendedorActual = obtenerNombreUsuarioBolsas();
         const payloadFactura = {
             cliente: cliente,
             productos: resumenProductos.join(', ') + etiquetaTarifa,
@@ -1115,13 +1253,23 @@ window.procesarVentaBolsas = async function () {
             payloadFactura.fecha = fechaInput + 'T12:00:00';
         }
 
-        const resFac = await dbInsertConMoneda(
+        let resFac = await dbInsertConMoneda(
             'bolsas_facturas',
-            payloadFactura,
+            Object.assign({}, payloadFactura, { vendedor: vendedorActual }),
             'productos',
             monedaFactura,
             true
         );
+        if (resFac.error && (resFac.error.code === 'PGRST204' || String(resFac.error.message || '').toLowerCase().indexOf('vendedor') !== -1)) {
+            const notaConVend = (notaRef ? (notaRef + ' ') : '') + '[Vend: ' + vendedorActual + ']';
+            resFac = await dbInsertConMoneda(
+                'bolsas_facturas',
+                Object.assign({}, payloadFactura, { nota_ref: notaConVend }),
+                'productos',
+                monedaFactura,
+                true
+            );
+        }
         if (resFac.error) throw resFac.error;
 
         const msgInv = historica ? '\n(Sin descontar inventario actual)' : '';
@@ -2253,6 +2401,25 @@ window.renderDeudoresBolsas = function () {
             ? (' · Desde ' + new Date(grupo.fechaMasAntigua).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' }))
             : '';
 
+        const cobrosPendCliente = obtenerCobrosPendientesDeCliente(grupo.nombreMostrar, grupo.moneda);
+        let avisoPendHtml = '';
+        if (cobrosPendCliente.length > 0) {
+            const detallesPend = cobrosPendCliente.map(function (ab) {
+                const meta = parsearMetaAbono(ab);
+                const quien = meta.cobradoPor ? (' por ' + escHtml(meta.cobradoPor)) : '';
+                const ref = meta.notaLimpia ? (' · ' + escHtml(meta.notaLimpia)) : '';
+                return '$' + parseNum(ab.monto_usd).toFixed(2) + ' ' + grupo.moneda + quien + ref;
+            }).join(' | ');
+            avisoPendHtml =
+                '<div class="aviso-cobro-pendiente">' +
+                    '⏳ <b>Cobro reportado (por aprobar):</b> ' + detallesPend +
+                '</div>';
+        }
+
+        const esVend = esVendedorBolsas();
+        const btnAbonoTexto = esVend ? '📩 Reportar Cobro' : 'Abonar';
+        const btnAbonoBg = esVend ? '#f59e0b' : '#38bdf8';
+
         const card = document.createElement('div');
         card.className = 'deudor-item';
         card.innerHTML =
@@ -2268,9 +2435,10 @@ window.renderDeudoresBolsas = function () {
                 '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
                     '<strong style="font-size:1.25rem; color:#f87171;">$' + grupo.totalDeuda.toFixed(2) + '</strong>' +
                     '<button class="btn-wa-deudor" style="background:#22c55e; color:#052e16; padding:9px 12px; font-size:0.88rem;" title="Cobrar por WhatsApp">💬 Cobrar</button>' +
-                    '<button class="btn-abonar-b" style="background:#38bdf8; color:#0f172a; padding:9px 14px; font-size:0.88rem;">Abonar</button>' +
+                    '<button class="btn-abonar-b" style="background:' + btnAbonoBg + '; color:#0f172a; padding:9px 14px; font-size:0.88rem;">' + btnAbonoTexto + '</button>' +
                 '</div>' +
             '</div>' +
+            avisoPendHtml +
             '<div id="deudor-b-body-' + idx + '" class="deudor-body">' +
                 facturasHtml +
             '</div>';
@@ -2293,12 +2461,52 @@ window.renderDeudoresBolsas = function () {
     });
 };
 
+function obtenerCobrosPendientesDeCliente(cliente, moneda) {
+    const cliKey = (cliente || '').trim().toLowerCase();
+    return bolsasTodosAbonos.filter(function (a) {
+        const meta = parsearMetaAbono(a);
+        return meta.estado === 'PENDIENTE'
+            && (a.cliente || '').trim().toLowerCase() === cliKey
+            && meta.moneda === moneda;
+    });
+}
+
 function abrirModalAbonoBolsas(cliente, totalDeuda, moneda) {
     bAbonoClienteActual = cliente;
     bAbonoMaxActual = totalDeuda;
     bAbonoMonedaActual = moneda || 'BCV';
 
-    document.getElementById('b-abono-cliente').innerText = cliente;
+    const esVend = esVendedorBolsas();
+    const tituloEl = document.getElementById('b-abono-titulo');
+    const avisoVendEl = document.getElementById('b-abono-aviso-vendedor');
+    const pendInfoEl = document.getElementById('b-abono-pend-info');
+    const btnConfirmar = document.getElementById('btn-confirmar-abono-bolsas');
+
+    if (tituloEl) {
+        tituloEl.innerHTML = (esVend ? '📩 Reportar Cobro — ' : 'Abonar a ') + '<span id="b-abono-cliente">' + escHtml(cliente) + '</span>';
+        tituloEl.style.color = esVend ? '#fbbf24' : '#4ade80';
+    } else {
+        document.getElementById('b-abono-cliente').innerText = cliente;
+    }
+
+    if (avisoVendEl) avisoVendEl.style.display = esVend ? 'block' : 'none';
+    if (btnConfirmar) {
+        btnConfirmar.innerText = esVend ? '📩 Enviar para Aprobación' : 'Aplicar Abono';
+        btnConfirmar.style.background = esVend ? '#f59e0b' : '#4ade80';
+    }
+
+    const cobrosPend = obtenerCobrosPendientesDeCliente(cliente, bAbonoMonedaActual);
+    const sumaPend = cobrosPend.reduce(function (acc, a) { return round2(acc + parseNum(a.monto_usd)); }, 0);
+    if (pendInfoEl) {
+        if (sumaPend > 0) {
+            const restoSinReportar = Math.max(0, round2(totalDeuda - sumaPend));
+            pendInfoEl.innerText = '⚠️ Ya hay $' + sumaPend.toFixed(2) + ' reportado(s) sin aprobar. Resta sin reportar: $' + restoSinReportar.toFixed(2) + ' ' + bAbonoMonedaActual + '.';
+            pendInfoEl.style.display = 'block';
+        } else {
+            pendInfoEl.style.display = 'none';
+        }
+    }
+
     document.getElementById('b-abono-max').innerText = totalDeuda.toFixed(2);
     document.getElementById('b-abono-usd').value = '';
     document.getElementById('b-abono-bs').value = '';
@@ -2316,8 +2524,109 @@ function abrirModalAbonoBolsas(cliente, totalDeuda, moneda) {
 }
 
 window.llenarAbonoTotalBolsas = function () {
-    document.getElementById('b-abono-usd').value = bAbonoMaxActual.toFixed(2);
+    const cobrosPend = obtenerCobrosPendientesDeCliente(bAbonoClienteActual, bAbonoMonedaActual);
+    const sumaPend = cobrosPend.reduce(function (acc, a) { return round2(acc + parseNum(a.monto_usd)); }, 0);
+    const sugerido = esVendedorBolsas() ? Math.max(0, round2(bAbonoMaxActual - sumaPend)) : bAbonoMaxActual;
+    document.getElementById('b-abono-usd').value = (sugerido > 0 ? sugerido : bAbonoMaxActual).toFixed(2);
 };
+
+async function aplicarAbonoFifoAFacturas(cliente, moneda, montoAbono) {
+    const resFacs = await db
+        .from('bolsas_facturas')
+        .select('*')
+        .eq('pagada', false)
+        .gt('saldo_pendiente', 0)
+        .order('fecha', { ascending: true });
+
+    if (resFacs.error) throw resFacs.error;
+
+    const facturasCliente = (resFacs.data || [])
+        .filter(function (f) {
+            return (f.cliente || '').trim().toLowerCase() === (cliente || '').trim().toLowerCase()
+                && obtenerMonedaFactura(f) === moneda;
+        })
+        .sort(function (a, b) {
+            return new Date(a.fecha) - new Date(b.fecha);
+        });
+
+    let restanteAbono = parseNum(montoAbono);
+    let aplicadoTotal = 0;
+
+    for (let i = 0; i < facturasCliente.length; i++) {
+        const fac = facturasCliente[i];
+        if (restanteAbono <= 0.009) break;
+
+        const saldoFac = parseNum(fac.saldo_pendiente);
+        if (restanteAbono >= saldoFac - 0.005) {
+            restanteAbono = Math.max(0, round2(restanteAbono - saldoFac));
+            aplicadoTotal = round2(aplicadoTotal + saldoFac);
+            const r = await db.from('bolsas_facturas').update({
+                saldo_pendiente: 0,
+                pagada: true
+            }).eq('id', fac.id);
+            if (r.error) throw r.error;
+        } else {
+            const nuevoSaldoFac = round2(saldoFac - restanteAbono);
+            aplicadoTotal = round2(aplicadoTotal + restanteAbono);
+            restanteAbono = 0;
+            const r = await db.from('bolsas_facturas').update({
+                saldo_pendiente: nuevoSaldoFac,
+                pagada: false
+            }).eq('id', fac.id);
+            if (r.error) throw r.error;
+        }
+    }
+
+    return { aplicadoTotal: aplicadoTotal, sobrante: restanteAbono };
+}
+
+async function insertarRegistroAbonoBolsas(datos) {
+    const payloadFull = {
+        cliente: datos.cliente,
+        monto_usd: datos.montoUsd,
+        monto_bs_ref: datos.montoBsRef,
+        nota_ref: datos.notaLimpia || null,
+        estado: datos.estado,
+        cobrado_por: datos.cobradoPor,
+        moneda: datos.moneda
+    };
+
+    const res = await db.from('bolsas_abonos').insert([payloadFull]);
+    if (!res.error) return res;
+
+    const msg = String(res.error.message || '').toLowerCase();
+    if (res.error.code === 'PGRST204' || msg.indexOf('estado') !== -1 || msg.indexOf('cobrado_por') !== -1 || msg.indexOf('moneda') !== -1) {
+        const tags = '[' + datos.estado + '] [Por: ' + datos.cobradoPor + '] [' + datos.moneda + ']';
+        const notaFallback = datos.notaLimpia ? (datos.notaLimpia + ' ' + tags) : tags;
+        return await db.from('bolsas_abonos').insert([{
+            cliente: datos.cliente,
+            monto_usd: datos.montoUsd,
+            monto_bs_ref: datos.montoBsRef,
+            nota_ref: notaFallback
+        }]);
+    }
+    return res;
+}
+
+async function actualizarEstadoAbonoBolsas(abono, nuevoEstado, motivoRechazo) {
+    const meta = parsearMetaAbono(abono);
+    const payloadFull = { estado: nuevoEstado };
+    if (motivoRechazo) payloadFull.motivo_rechazo = motivoRechazo;
+
+    const res = await db.from('bolsas_abonos').update(payloadFull).eq('id', abono.id);
+    if (!res.error) return res;
+
+    const msg = String(res.error.message || '').toLowerCase();
+    if (res.error.code === 'PGRST204' || msg.indexOf('estado') !== -1 || msg.indexOf('motivo_rechazo') !== -1) {
+        let tags = '[' + nuevoEstado + ']';
+        if (meta.cobradoPor) tags += ' [Por: ' + meta.cobradoPor + ']';
+        tags += ' [' + meta.moneda + ']';
+        if (motivoRechazo) tags += ' [Motivo: ' + motivoRechazo + ']';
+        const notaFallback = meta.notaLimpia ? (meta.notaLimpia + ' ' + tags) : tags;
+        return await db.from('bolsas_abonos').update({ nota_ref: notaFallback }).eq('id', abono.id);
+    }
+    return res;
+}
 
 window.confirmarAbonoBolsas = async function () {
     const abonoUsd = parseNum(document.getElementById('b-abono-usd').value);
@@ -2329,60 +2638,220 @@ window.confirmarAbonoBolsas = async function () {
         return alert('No puedes abonar m\u00e1s de la deuda pendiente ($' + bAbonoMaxActual.toFixed(2) + ' ' + bAbonoMonedaActual + ').');
     }
 
-    setBtnLoading('btn-confirmar-abono-bolsas', true, 'Aplicando...');
-    try {
-        const facturasCliente = bolsasFacturasPendientes
-            .filter(function (f) {
-                return f.cliente.trim().toLowerCase() === bAbonoClienteActual.trim().toLowerCase()
-                    && obtenerMonedaFactura(f) === bAbonoMonedaActual;
-            })
-            .sort(function (a, b) {
-                return new Date(a.fecha) - new Date(b.fecha);
-            });
+    const esVend = esVendedorBolsas();
+    const usuarioActual = obtenerNombreUsuarioBolsas();
 
-        let restanteAbono = abonoUsd;
-
-        for (let i = 0; i < facturasCliente.length; i++) {
-            const fac = facturasCliente[i];
-            if (restanteAbono <= 0.009) break;
-
-            const saldoFac = parseNum(fac.saldo_pendiente);
-            if (restanteAbono >= saldoFac - 0.005) {
-                restanteAbono = Math.max(0, round2(restanteAbono - saldoFac));
-                const r = await db.from('bolsas_facturas').update({
-                    saldo_pendiente: 0,
-                    pagada: true
-                }).eq('id', fac.id);
-                if (r.error) throw r.error;
-            } else {
-                const nuevoSaldoFac = round2(saldoFac - restanteAbono);
-                restanteAbono = 0;
-                const r = await db.from('bolsas_facturas').update({
-                    saldo_pendiente: nuevoSaldoFac,
-                    pagada: false
-                }).eq('id', fac.id);
-                if (r.error) throw r.error;
+    if (esVend) {
+        const cobrosPend = obtenerCobrosPendientesDeCliente(bAbonoClienteActual, bAbonoMonedaActual);
+        const sumaPend = cobrosPend.reduce(function (acc, a) { return round2(acc + parseNum(a.monto_usd)); }, 0);
+        if (round2(sumaPend + abonoUsd) > round2(bAbonoMaxActual + 0.01)) {
+            if (!confirm('Atenci\u00f3n: este cliente ya tiene $' + sumaPend.toFixed(2) + ' reportados pendientes de aprobaci\u00f3n. Con este nuevo cobro de $' + abonoUsd.toFixed(2) + ' superar\u00eda su deuda de $' + bAbonoMaxActual.toFixed(2) + '. \u00bfSeguro que deseas reportarlo igual?')) {
+                return;
             }
         }
+    }
 
-        const notaFinal = notaRef ? (notaRef + ' [' + bAbonoMonedaActual + ']') : ('[' + bAbonoMonedaActual + ']');
-        const resAb = await db.from('bolsas_abonos').insert([{
-            cliente: bAbonoClienteActual,
-            monto_usd: abonoUsd,
-            monto_bs_ref: abonoBsRef,
-            nota_ref: notaFinal
-        }]);
-        if (resAb.error) throw resAb.error;
+    setBtnLoading('btn-confirmar-abono-bolsas', true, esVend ? 'Reportando...' : 'Aplicando...');
+    try {
+        if (esVend) {
+            const resAb = await insertarRegistroAbonoBolsas({
+                cliente: bAbonoClienteActual,
+                montoUsd: abonoUsd,
+                montoBsRef: abonoBsRef,
+                notaLimpia: notaRef,
+                estado: 'PENDIENTE',
+                cobradoPor: usuarioActual,
+                moneda: bAbonoMonedaActual
+            });
+            if (resAb.error) throw resAb.error;
 
-        alert('Abono de $' + abonoUsd.toFixed(2) + ' ' + bAbonoMonedaActual + ' aplicado a ' + bAbonoClienteActual + '.');
+            alert('📩 Cobro de $' + abonoUsd.toFixed(2) + ' ' + bAbonoMonedaActual + ' reportado a nombre de ' + usuarioActual + '.\nQued\u00f3 pendiente de aprobaci\u00f3n por el jefe.');
+        } else {
+            await aplicarAbonoFifoAFacturas(bAbonoClienteActual, bAbonoMonedaActual, abonoUsd);
+
+            const resAb = await insertarRegistroAbonoBolsas({
+                cliente: bAbonoClienteActual,
+                montoUsd: abonoUsd,
+                montoBsRef: abonoBsRef,
+                notaLimpia: notaRef,
+                estado: 'APROBADO',
+                cobradoPor: usuarioActual,
+                moneda: bAbonoMonedaActual
+            });
+            if (resAb.error) throw resAb.error;
+
+            alert('✅ Abono de $' + abonoUsd.toFixed(2) + ' ' + bAbonoMonedaActual + ' aplicado a ' + bAbonoClienteActual + '.');
+        }
+
         cerrarModal('modal-abono-bolsas');
         await cargarTodoBolsas();
     } catch (e) {
-        alert('Error aplicando abono: ' + e.message);
+        alert('Error procesando cobro: ' + e.message);
     } finally {
         setBtnLoading('btn-confirmar-abono-bolsas', false);
     }
 };
+
+/* =========================================================
+   5B. APROBACIONES DE COBROS (EXCLUSIVO JEFE BOLSAS)
+   ========================================================= */
+window.renderAprobacionesBolsas = function () {
+    const pendientes = [];
+    const revisados = [];
+
+    bolsasTodosAbonos.forEach(function (a) {
+        const meta = parsearMetaAbono(a);
+        if (meta.estado === 'PENDIENTE') pendientes.push({ abono: a, meta: meta });
+        else revisados.push({ abono: a, meta: meta });
+    });
+
+    const badgeNav = document.getElementById('b-badge-pendientes');
+    const alertaDash = document.getElementById('b-alerta-aprobaciones');
+    const alertaCount = document.getElementById('b-alerta-aprob-count');
+
+    if (badgeNav) {
+        badgeNav.innerText = pendientes.length;
+        badgeNav.style.display = (esJefeBolsas() && pendientes.length > 0) ? 'inline-block' : 'none';
+    }
+    if (alertaCount) alertaCount.innerText = pendientes.length;
+    if (alertaDash) {
+        alertaDash.style.display = (esJefeBolsas() && pendientes.length > 0) ? 'block' : 'none';
+    }
+
+    const contPend = document.getElementById('b-lista-aprobaciones-pendientes');
+    if (contPend) {
+        contPend.innerHTML = '';
+        if (pendientes.length === 0) {
+            contPend.innerHTML = '<p style="color:#4ade80; text-align:center; padding:16px;">✅ No hay cobros pendientes por aprobar.</p>';
+        } else {
+            pendientes.forEach(function (item) {
+                const a = item.abono;
+                const meta = item.meta;
+                const fechaHora = new Date(a.fecha).toLocaleString('es-VE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+                const monto = parseNum(a.monto_usd);
+                const bsTxt = parseNum(a.monto_bs_ref) > 0 ? (' · Bs ' + parseNum(a.monto_bs_ref).toFixed(2)) : '';
+                const notaTxt = meta.notaLimpia ? ('Ref/Nota: ' + escHtml(meta.notaLimpia)) : 'Sin nota/referencia';
+                const quienTxt = meta.cobradoPor ? escHtml(meta.cobradoPor) : 'Vendedor';
+
+                const deudaActualCliente = bolsasFacturasPendientes
+                    .filter(function (f) {
+                        return (f.cliente || '').trim().toLowerCase() === (a.cliente || '').trim().toLowerCase()
+                            && obtenerMonedaFactura(f) === meta.moneda;
+                    })
+                    .reduce(function (acc, f) { return round2(acc + parseNum(f.saldo_pendiente)); }, 0);
+
+                const card = document.createElement('div');
+                card.className = 'historial-item';
+                card.style.borderLeftColor = '#f59e0b';
+                card.innerHTML =
+                    '<div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">' +
+                        '<div style="flex:1; min-width:200px;">' +
+                            '<strong style="color:#fff; font-size:1.08rem;">' + escHtml(a.cliente) + '</strong> ' +
+                            badgeMonedaHtml(meta.moneda) +
+                            ' <span class="badge-moneda badge-pendiente-aprob">PENDIENTE</span>' +
+                            '<div style="color:#fde68a; font-size:0.88rem; margin-top:4px;">👤 Cobrado por: <b>' + quienTxt + '</b> &middot; ' + fechaHora + '</div>' +
+                            '<div style="color:#cbd5e1; font-size:0.86rem; margin-top:3px;">' + notaTxt + bsTxt + '</div>' +
+                            '<small style="color:#94a3b8; display:block; margin-top:2px;">Deuda actual del cliente: $' + deudaActualCliente.toFixed(2) + ' ' + meta.moneda + '</small>' +
+                        '</div>' +
+                        '<div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:8px;">' +
+                            '<strong style="color:#4ade80; font-size:1.3rem;">$' + monto.toFixed(2) + ' ' + meta.moneda + '</strong>' +
+                            '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                                '<button class="btn-aprobar-cobro" style="background:#4ade80; color:#0f172a; padding:8px 13px; font-size:0.86rem;">✅ Aprobar</button>' +
+                                '<button class="btn-rechazar-cobro" style="background:#ef4444; color:#fff; padding:8px 12px; font-size:0.86rem;">❌ Rechazar</button>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>';
+
+                card.querySelector('.btn-aprobar-cobro').onclick = function () {
+                    aprobarCobroPendienteBolsas(a, meta, this);
+                };
+                card.querySelector('.btn-rechazar-cobro').onclick = function () {
+                    rechazarCobroPendienteBolsas(a, meta, this);
+                };
+                contPend.appendChild(card);
+            });
+        }
+    }
+
+    const contRev = document.getElementById('b-lista-aprobaciones-revisados');
+    if (contRev) {
+        contRev.innerHTML = '';
+        const ultRev = revisados.slice(0, 20);
+        if (ultRev.length === 0) {
+            contRev.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:12px;">Sin cobros revisados a&uacute;n.</p>';
+        } else {
+            ultRev.forEach(function (item) {
+                const a = item.abono;
+                const meta = item.meta;
+                const fechaStr = new Date(a.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+                const esRech = meta.estado === 'RECHAZADO';
+                const badgeEst = esRech
+                    ? '<span class="badge-moneda badge-rechazado">RECHAZADO</span>'
+                    : '<span class="badge-moneda badge-pagada">APROBADO</span>';
+                const quienTxt = meta.cobradoPor ? (' · 👤 ' + escHtml(meta.cobradoPor)) : '';
+                const motivoHtml = (esRech && meta.motivoRechazo)
+                    ? '<small style="display:block; color:#fca5a5;">Motivo: ' + escHtml(meta.motivoRechazo) + '</small>'
+                    : '';
+
+                contRev.innerHTML +=
+                    '<div class="historial-item" style="border-left-color:' + (esRech ? '#ef4444' : '#4ade80') + '; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+                        '<div>' +
+                            '<small style="color:#94a3b8;">' + fechaStr + quienTxt + '</small> ' + badgeMonedaHtml(meta.moneda) + ' ' + badgeEst + '<br>' +
+                            '<strong style="color:#fff;">' + escHtml(a.cliente) + '</strong>' +
+                            (meta.notaLimpia ? ('<small style="display:block; color:#94a3b8;">' + escHtml(meta.notaLimpia) + '</small>') : '') +
+                            motivoHtml +
+                        '</div>' +
+                        '<strong style="color:' + (esRech ? '#94a3b8; text-decoration:line-through;' : '#4ade80;') + ' font-size:1.05rem;">$' + parseNum(a.monto_usd).toFixed(2) + '</strong>' +
+                    '</div>';
+            });
+        }
+    }
+};
+
+async function aprobarCobroPendienteBolsas(abono, meta, btnEl) {
+    const monto = parseNum(abono.monto_usd);
+    const quien = meta.cobradoPor || 'vendedor';
+    if (!confirm('¿Confirmas que recibiste este pago y deseas APROBARLO?\n\nCliente: ' + abono.cliente + '\nMonto: $' + monto.toFixed(2) + ' ' + meta.moneda + '\nCobrado por: ' + quien + '\n\nSe descontar\u00e1 autom\u00e1ticamente de sus facturas m\u00e1s antiguas.')) {
+        return;
+    }
+
+    setBtnLoading(btnEl, true, 'Aprobando...');
+    try {
+        const resFifo = await aplicarAbonoFifoAFacturas(abono.cliente, meta.moneda, monto);
+        const resUpd = await actualizarEstadoAbonoBolsas(abono, 'APROBADO', '');
+        if (resUpd.error) throw resUpd.error;
+
+        let msg = '✅ Cobro aprobado y descontado ($' + resFifo.aplicadoTotal.toFixed(2) + ' ' + meta.moneda + ' aplicados a ' + abono.cliente + ').';
+        if (resFifo.sobrante > 0.01) {
+            msg += '\nNota: Qued\u00f3 un excedente de $' + resFifo.sobrante.toFixed(2) + ' sin factura pendiente.';
+        }
+        alert(msg);
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error aprobando cobro: ' + e.message);
+        setBtnLoading(btnEl, false);
+    }
+}
+
+async function rechazarCobroPendienteBolsas(abono, meta, btnEl) {
+    const motivo = prompt(
+        '¿Por qué rechazas el cobro de $' + parseNum(abono.monto_usd).toFixed(2) + ' ' + meta.moneda + ' a ' + abono.cliente + ' (reportado por ' + (meta.cobradoPor || 'vendedor') + ')?\n(Opcional, ej: No cayó el Pago Móvil)',
+        'No cayó el pago'
+    );
+    if (motivo === null) return;
+
+    setBtnLoading(btnEl, true, 'Rechazando...');
+    try {
+        const resUpd = await actualizarEstadoAbonoBolsas(abono, 'RECHAZADO', motivo.trim());
+        if (resUpd.error) throw resUpd.error;
+
+        alert('❌ Cobro marcado como rechazado. La deuda de ' + abono.cliente + ' no fue modificada.');
+        await cargarTodoBolsas();
+    } catch (e) {
+        alert('Error rechazando cobro: ' + e.message);
+        setBtnLoading(btnEl, false);
+    }
+}
 
 /* =========================================================
    6. HISTORIAL BOLSAS (FACTURAS, ABONOS, MOVIMIENTOS Y ANULAR)
@@ -2435,8 +2904,18 @@ window.renderHistorialBolsas = function () {
                 ? '<span class="badge-moneda badge-pagada">PAGADA</span>'
                 : '<span class="badge-moneda badge-pendiente">PENDIENTE ($' + pend.toFixed(2) + ')</span>';
             const borderCol = f.pagada ? '#4ade80' : '#f87171';
-            const extraRef = (f.monto_bs_ref > 0 || f.nota_ref)
-                ? '<small style="display:block; color:#94a3b8; margin-top:4px;">Ref: ' + (f.nota_ref ? escHtml(f.nota_ref) : '') + (f.monto_bs_ref > 0 ? (' | Bs ' + parseNum(f.monto_bs_ref).toFixed(2)) : '') + '</small>'
+            const vendedorNom = obtenerVendedorFactura(f);
+            const notaLimpia = limpiarNotaFactura(f.nota_ref);
+            const partesMeta = [];
+            if (vendedorNom) partesMeta.push('👤 ' + escHtml(vendedorNom));
+            if (notaLimpia) partesMeta.push('Ref: ' + escHtml(notaLimpia));
+            if (f.monto_bs_ref > 0) partesMeta.push('Bs ' + parseNum(f.monto_bs_ref).toFixed(2));
+            const extraRef = partesMeta.length > 0
+                ? '<small style="display:block; color:#94a3b8; margin-top:4px;">' + partesMeta.join(' | ') + '</small>'
+                : '';
+
+            const btnAnularHtml = esJefeBolsas()
+                ? '<button class="btn-anular-fac" style="background:#7f1d1d; color:#fecaca; padding:5px 10px; font-size:0.78rem; border:1px solid #ef4444;">Anular</button>'
                 : '';
 
             const itemDiv = document.createElement('div');
@@ -2453,13 +2932,16 @@ window.renderHistorialBolsas = function () {
                     '</div>' +
                     '<div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:6px;">' +
                         '<strong style="color:#4ade80; font-size:1.1rem;">$' + orig.toFixed(2) + ' ' + mon + '</strong>' +
-                        '<button class="btn-anular-fac" style="background:#7f1d1d; color:#fecaca; padding:5px 10px; font-size:0.78rem; border:1px solid #ef4444;">Anular</button>' +
+                        btnAnularHtml +
                     '</div>' +
                 '</div>';
 
-            itemDiv.querySelector('.btn-anular-fac').onclick = function () {
-                anularFacturaBolsas(f);
-            };
+            const btnAnular = itemDiv.querySelector('.btn-anular-fac');
+            if (btnAnular) {
+                btnAnular.onclick = function () {
+                    anularFacturaBolsas(f);
+                };
+            }
             cont.appendChild(itemDiv);
         });
         return;
@@ -2473,18 +2955,40 @@ window.renderHistorialBolsas = function () {
 
         bolsasTodosAbonos.slice(0, 100).forEach(function (a) {
             const fechaStr = new Date(a.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-            const infoNota = extraerInfoMoneda(a.nota_ref || '', null, 'BCV');
-            const bsTxt = parseNum(a.monto_bs_ref) > 0 ? (' | Bs ' + parseNum(a.monto_bs_ref).toFixed(2)) : '';
-            const notaTxt = infoNota.textoLimpio ? ('Nota: ' + escHtml(infoNota.textoLimpio)) : '';
+            const meta = parsearMetaAbono(a);
+            const bsTxt = parseNum(a.monto_bs_ref) > 0 ? ('Bs ' + parseNum(a.monto_bs_ref).toFixed(2)) : '';
+            const partesDet = [];
+            if (meta.cobradoPor) partesDet.push('👤 Cobrado por: ' + escHtml(meta.cobradoPor));
+            if (meta.notaLimpia) partesDet.push('Ref: ' + escHtml(meta.notaLimpia));
+            if (bsTxt) partesDet.push(bsTxt);
+
+            let badgeEst = '<span class="badge-moneda badge-pagada">APROBADO</span>';
+            let borderColor = '#4ade80';
+            let montoStyle = 'color:#4ade80; font-size:1.1rem;';
+            if (meta.estado === 'PENDIENTE') {
+                badgeEst = '<span class="badge-moneda badge-pendiente-aprob">PENDIENTE</span>';
+                borderColor = '#f59e0b';
+                montoStyle = 'color:#fbbf24; font-size:1.1rem;';
+            } else if (meta.estado === 'RECHAZADO') {
+                badgeEst = '<span class="badge-moneda badge-rechazado">RECHAZADO</span>';
+                borderColor = '#ef4444';
+                montoStyle = 'color:#94a3b8; text-decoration:line-through; font-size:1.1rem;';
+            }
+
+            const motivoHtml = (meta.estado === 'RECHAZADO' && meta.motivoRechazo)
+                ? '<small style="display:block; color:#fca5a5;">Motivo: ' + escHtml(meta.motivoRechazo) + '</small>'
+                : '';
 
             cont.innerHTML +=
-                '<div class="historial-item" style="border-left-color:#4ade80; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+                '<div class="historial-item" style="border-left-color:' + borderColor + '; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
                     '<div>' +
-                        '<small style="color:#38bdf8; font-weight:bold;">' + fechaStr + '</small> ' + badgeMonedaHtml(infoNota.moneda) + '<br>' +
+                        '<small style="color:#38bdf8; font-weight:bold;">' + fechaStr + '</small> ' +
+                        badgeMonedaHtml(meta.moneda) + ' ' + badgeEst + '<br>' +
                         '<strong style="color:#fff;">' + escHtml(a.cliente) + '</strong>' +
-                        ((notaTxt || bsTxt) ? ('<small style="display:block; color:#94a3b8;">' + notaTxt + bsTxt + '</small>') : '') +
+                        (partesDet.length > 0 ? ('<small style="display:block; color:#94a3b8;">' + partesDet.join(' | ') + '</small>') : '') +
+                        motivoHtml +
                     '</div>' +
-                    '<strong style="color:#4ade80; font-size:1.1rem;">+$' + parseNum(a.monto_usd).toFixed(2) + '</strong>' +
+                    '<strong style="' + montoStyle + '">+$' + parseNum(a.monto_usd).toFixed(2) + '</strong>' +
                 '</div>';
         });
         return;
@@ -2498,11 +3002,16 @@ window.renderHistorialBolsas = function () {
 
         bolsasTodosMovimientos.slice(0, 100).forEach(function (m) {
             const fechaStr = new Date(m.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-            const info = extraerInfoMoneda(m.concepto, m.moneda, 'USDT');
+            const info = extraerMetaMovimiento(m);
+            const quienTxt = info.registradoPor ? (' &middot; <small style="color:#cbd5e1;">👤 ' + escHtml(info.registradoPor) + '</small>') : '';
             let badgeColor = '#f87171';
             let etiqueta = 'GASTO';
             if (m.tipo === 'COMPRA') { badgeColor = '#facc15'; etiqueta = 'COMPRA'; }
             if (m.tipo === 'PAGO_PROVEEDOR') { badgeColor = '#38bdf8'; etiqueta = 'ABONO PROVEEDOR'; }
+
+            const btnDelHtml = esJefeBolsas()
+                ? '<button class="btn-del-mov" style="background:#7f1d1d; color:#fecaca; padding:5px 9px; font-size:0.78rem; border:1px solid #ef4444;">X</button>'
+                : '';
 
             const div = document.createElement('div');
             div.className = 'historial-item';
@@ -2511,18 +3020,21 @@ window.renderHistorialBolsas = function () {
                 '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
                     '<div>' +
                         '<small style="color:' + badgeColor + '; font-weight:bold;">' + etiqueta + '</small> &middot; ' +
-                        '<small style="color:#94a3b8;">' + fechaStr + '</small> ' + badgeMonedaHtml(info.moneda) + '<br>' +
+                        '<small style="color:#94a3b8;">' + fechaStr + '</small>' + quienTxt + ' ' + badgeMonedaHtml(info.moneda) + '<br>' +
                         '<strong style="color:#fff;">' + escHtml(info.textoLimpio) + '</strong>' +
                     '</div>' +
                     '<div style="display:flex; align-items:center; gap:10px;">' +
                         '<strong style="color:#f87171;">-$' + parseNum(m.monto).toFixed(2) + '</strong>' +
-                        '<button class="btn-del-mov" style="background:#7f1d1d; color:#fecaca; padding:5px 9px; font-size:0.78rem; border:1px solid #ef4444;">X</button>' +
+                        btnDelHtml +
                     '</div>' +
                 '</div>';
 
-            div.querySelector('.btn-del-mov').onclick = function () {
-                eliminarMovimientoBolsas(m.id, info.textoLimpio);
-            };
+            const btnDel = div.querySelector('.btn-del-mov');
+            if (btnDel) {
+                btnDel.onclick = function () {
+                    eliminarMovimientoBolsas(m.id, info.textoLimpio);
+                };
+            }
             cont.appendChild(div);
         });
     }

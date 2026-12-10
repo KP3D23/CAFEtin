@@ -85,7 +85,7 @@ function configurarVistasPorRol() {
         if (btnSqlAdmin) btnSqlAdmin.style.display = 'inline-flex';
         mostrarPanel('dashboard');
         cargarTodo();
-    } else if (currentRole === 'BOLSAS') {
+    } else if (currentRole === 'BOLSAS' || currentRole === 'BOLSAS_VENDEDOR') {
         if (bolsasWrapper) bolsasWrapper.style.display = 'block';
         if (typeof iniciarModuloBolsas === 'function') {
             iniciarModuloBolsas();

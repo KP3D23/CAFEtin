@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sistema de Gestión - ERP</title>
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -247,41 +247,54 @@
         <!-- ================================================= -->
         <div id="bolsas-wrapper" style="display: none;">
             <nav id="nav-bolsas" style="display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap;">
-                <button onclick="mostrarPanelBolsas('b-dashboard')" class="btn-sec" id="btn-nav-b-dashboard">📊 Dashboard</button>
-                <button onclick="mostrarPanelBolsas('b-pos')" class="btn-sec" id="btn-nav-b-pos">🛒 Punto de Venta</button>
+                <button onclick="mostrarPanelBolsas('b-dashboard')" class="btn-sec" id="btn-nav-b-dashboard">📊 Menú</button>
+                <button onclick="mostrarPanelBolsas('b-pos')" class="btn-sec" id="btn-nav-b-pos">🧾 Facturación</button>
                 <button onclick="mostrarPanelBolsas('b-inventario')" class="btn-sec" id="btn-nav-b-inventario">📦 Inventario</button>
                 <button onclick="mostrarPanelBolsas('b-deudores')" class="btn-sec" id="btn-nav-b-deudores">👥 Deudores</button>
+                <button onclick="mostrarPanelBolsas('b-aprobaciones')" class="btn-sec" id="btn-nav-b-aprobaciones" style="display: none;">⏳ Por Aprobar <span id="b-badge-pendientes" class="badge-contador" style="display: none;">0</span></button>
                 <button onclick="mostrarPanelBolsas('b-historial')" class="btn-sec" id="btn-nav-b-historial">📒 Historial</button>
             </nav>
 
             <!-- 1. DASHBOARD BOLSAS -->
             <section id="b-dashboard" class="b-panel" style="display: none;">
+                <div id="b-alerta-aprobaciones" class="card" style="display: none; border-color: #f59e0b; background: rgba(245, 158, 11, 0.12); cursor: pointer;" onclick="mostrarPanelBolsas('b-aprobaciones')">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div>
+                            <strong style="color: #fbbf24; font-size: 1rem;">⏳ Tienes <span id="b-alerta-aprob-count">0</span> cobro(s) reportados esperando tu aprobación</strong>
+                            <small style="display: block; color: #cbd5e1; margin-top: 2px;">Revisa si el pago cayó al banco y aprueba o rechaza desde aquí.</small>
+                        </div>
+                        <button type="button" style="background: #f59e0b; color: #0f172a; padding: 9px 14px; font-size: 0.88rem;">Revisar ahora →</button>
+                    </div>
+                </div>
+
                 <div class="card" style="border-color: #facc15; text-align: center;">
                     <small style="color: #94a3b8; font-size: 0.95rem;">CAPITAL TOTAL CONSOLIDADO (USDT)</small>
                     <h1 style="font-size: 2.8rem; color: #facc15; margin: 6px 0 8px;">$<span id="b-dash-capital">0.00</span></h1>
                     <p id="b-dash-desglose" style="color: #94a3b8; font-size: 0.88rem; margin-bottom: 14px;">Inventario + Por Cobrar/Saldos − Por Pagar</p>
 
-                    <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-                        <button class="compact-toggle" onclick="toggleDrawerBolsas()">💸 Registrar Gasto / Compra / Abono Proveedor ▼</button>
-                    </div>
-
-                    <div id="b-dash-drawer" class="compact-drawer">
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;">
-                            <select id="b-mov-tipo" onchange="toggleTipoMovimientoBolsas()">
-                                <option value="GASTO">Gasto Operativo</option>
-                                <option value="COMPRA">Compra de Mercancía</option>
-                                <option value="PAGO_PROVEEDOR">Abono a Proveedor</option>
-                            </select>
-                            <input type="text" id="b-mov-concepto" placeholder="Concepto (ej. Flete, Bolsas)">
-                            <select id="b-mov-proveedor-select" style="display: none;"></select>
-                            <input type="number" id="b-mov-monto" step="0.01" placeholder="Monto">
-                            <select id="b-mov-moneda">
-                                <option value="USDT">USDT ($)</option>
-                                <option value="BCV">BCV ($)</option>
-                            </select>
-                            <input type="date" id="b-mov-fecha" title="Fecha del movimiento">
+                    <div id="b-dash-acciones-jefe">
+                        <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+                            <button id="btn-toggle-drawer-bolsas" class="compact-toggle" onclick="toggleDrawerBolsas()">💸 Registrar Gasto / Compra / Abono Proveedor ▼</button>
                         </div>
-                        <button id="btn-guardar-mov-bolsas" onclick="registrarMovimientoBolsas()" class="btn-main" style="background: #f59e0b;">Guardar Movimiento</button>
+
+                        <div id="b-dash-drawer" class="compact-drawer">
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;">
+                                <select id="b-mov-tipo" onchange="toggleTipoMovimientoBolsas()">
+                                    <option value="GASTO">Gasto Operativo</option>
+                                    <option value="COMPRA">Compra de Mercancía</option>
+                                    <option value="PAGO_PROVEEDOR">Abono a Proveedor</option>
+                                </select>
+                                <input type="text" id="b-mov-concepto" placeholder="Concepto (ej. Flete, Bolsas)">
+                                <select id="b-mov-proveedor-select" style="display: none;"></select>
+                                <input type="number" id="b-mov-monto" step="0.01" placeholder="Monto">
+                                <select id="b-mov-moneda">
+                                    <option value="USDT">USDT ($)</option>
+                                    <option value="BCV">BCV ($)</option>
+                                </select>
+                                <input type="date" id="b-mov-fecha" title="Fecha del movimiento">
+                            </div>
+                            <button id="btn-guardar-mov-bolsas" onclick="registrarMovimientoBolsas()" class="btn-main" style="background: #f59e0b;">Guardar Movimiento</button>
+                        </div>
                     </div>
                 </div>
 
@@ -567,7 +580,21 @@
                 </div>
             </section>
 
-            <!-- 5. HISTORIAL BOLSAS (FACTURAS, ABONOS Y MOVIMIENTOS) -->
+            <!-- 5. APROBACIONES DE COBROS (EXCLUSIVO JEFE BOLSAS) -->
+            <section id="b-aprobaciones" class="b-panel" style="display: none;">
+                <div class="card" style="border-color: #f59e0b;">
+                    <div class="card-title" style="color: #fbbf24;">⏳ Cobros Reportados por Vendedores (Por Aprobar)</div>
+                    <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 14px;">Verifica en tu banco si el pago cayó realmente antes de aprobar. Al pulsar <b>Aprobar</b>, se descuenta automáticamente de la factura más antigua del cliente.</p>
+                    <div id="b-lista-aprobaciones-pendientes"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title" style="color: #94a3b8;">📋 Últimos Cobros Revisados</div>
+                    <div id="b-lista-aprobaciones-revisados"></div>
+                </div>
+            </section>
+
+            <!-- 6. HISTORIAL BOLSAS (FACTURAS, ABONOS Y MOVIMIENTOS) -->
             <section id="b-historial" class="b-panel" style="display: none;">
                 <div class="card">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
@@ -643,11 +670,15 @@
 
     <div id="modal-abono-bolsas" class="modal-bg">
         <div class="modal-content">
-            <h3 style="color: #4ade80; margin-bottom: 10px;">Abonar a <span id="b-abono-cliente"></span></h3>
-            <p style="color: #94a3b8; margin-bottom: 12px; font-size: 0.9rem;">
+            <h3 id="b-abono-titulo" style="color: #4ade80; margin-bottom: 10px;">Abonar a <span id="b-abono-cliente"></span></h3>
+            <p id="b-abono-aviso-vendedor" style="display: none; background: rgba(245, 158, 11, 0.14); border: 1px solid #f59e0b; color: #fde68a; padding: 8px 10px; border-radius: 8px; font-size: 0.84rem; margin-bottom: 12px;">
+                ⏳ Este cobro quedará <b>pendiente de confirmación</b> hasta que el jefe verifique el pago en el banco y lo apruebe.
+            </p>
+            <p style="color: #94a3b8; margin-bottom: 8px; font-size: 0.9rem;">
                 Deuda pendiente: <b style="color: #fff;">$<span id="b-abono-max">0.00</span></b>
                 <span id="b-abono-moneda-badge" class="badge-moneda badge-bcv">BCV</span>
             </p>
+            <p id="b-abono-pend-info" style="display: none; color: #fbbf24; font-size: 0.83rem; margin-bottom: 10px;"></p>
             <div style="display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px;">
                 <div style="flex: 1;">
                     <label>Monto a abonar (<span id="b-abono-moneda-lbl">BCV</span> $)</label>
@@ -657,8 +688,8 @@
             </div>
             <label>Monto en Bs (Solo referencial, opcional)</label>
             <input type="number" id="b-abono-bs" step="0.01" placeholder="Ej: 1500.00">
-            <label>Nota / Referencia (Opcional)</label>
-            <input type="text" id="b-abono-nota" placeholder="Ej: PM 4589">
+            <label>Nota / Referencia Pago Móvil (Recomendado)</label>
+            <input type="text" id="b-abono-nota" placeholder="Ej: PM 4589, Efectivo, Binance...">
             <div class="modal-btn-row">
                 <button id="btn-confirmar-abono-bolsas" onclick="confirmarAbonoBolsas()" class="btn-main" style="background: #4ade80; flex: 1;">Aplicar Abono</button>
                 <button onclick="cerrarModal('modal-abono-bolsas')" class="btn-cancel">Cancelar</button>
@@ -858,8 +889,8 @@
         </div>
     </div>
 
-    <script src="app.js?v=23"></script>
-    <script src="bolsas.js?v=9"></script>
+    <script src="app.js?v=24"></script>
+    <script src="bolsas.js?v=11"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';

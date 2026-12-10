@@ -571,6 +571,38 @@ button:disabled {
     cursor: wait;
 }
 
+.badge-contador {
+    display: inline-block;
+    background: #ef4444;
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 800;
+    padding: 1px 7px;
+    border-radius: 999px;
+    margin-left: 4px;
+    vertical-align: middle;
+}
+
+.badge-pendiente-aprob {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+}
+
+.badge-rechazado {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.45);
+}
+
+.aviso-cobro-pendiente {
+    background: rgba(245, 158, 11, 0.12);
+    border-top: 1px dashed rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+    padding: 8px 16px;
+    font-size: 0.84rem;
+}
+
 /* =========================================
    RESPONSIVE MÓVIL Y TABLET
 ========================================= */
