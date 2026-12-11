@@ -604,6 +604,104 @@ button:disabled {
 }
 
 /* =========================================
+   RECIBO / FACTURA COMPARTIBLE (BOLSAS)
+   ========================================= */
+.recibo-preview-card {
+    background: #ffffff;
+    color: #0f172a;
+    border-radius: 12px;
+    padding: 20px 18px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    margin-bottom: 14px;
+}
+
+.recibo-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    gap: 8px;
+}
+
+.recibo-titulo {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: 0.3px;
+}
+
+.recibo-estado-pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+}
+
+.recibo-estado-pagada {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #86efac;
+}
+
+.recibo-estado-credito {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fca5a5;
+}
+
+.recibo-meta {
+    font-size: 0.88rem;
+    color: #334155;
+    margin-bottom: 12px;
+    line-height: 1.5;
+}
+
+.recibo-tabla {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+    margin-bottom: 12px;
+}
+
+.recibo-tabla th {
+    text-align: left;
+    padding: 6px 4px;
+    border-bottom: 1px solid #cbd5e1;
+    color: #475569;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+}
+
+.recibo-tabla td {
+    padding: 7px 4px;
+    border-bottom: 1px dashed #e2e8f0;
+    color: #0f172a;
+    vertical-align: top;
+}
+
+.recibo-total-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 8px;
+}
+
+.recibo-footer {
+    text-align: center;
+    color: #64748b;
+    font-size: 0.78rem;
+    margin-top: 10px;
+}
+
+/* =========================================
    RESPONSIVE MÓVIL Y TABLET
 ========================================= */
 @media (max-width: 960px) {

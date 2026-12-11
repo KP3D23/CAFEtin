@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sistema de Gestión - ERP</title>
-    <link rel="stylesheet" href="style.css?v=5">
+    <link rel="stylesheet" href="style.css?v=6">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -889,8 +889,49 @@
         </div>
     </div>
 
+    <div id="modal-recibo-bolsas" class="modal-bg">
+        <div class="modal-content" style="max-width: 470px; max-height: 92vh; overflow-y: auto; padding: 16px;">
+            <div id="b-recibo-card" class="recibo-preview-card">
+                <div class="recibo-header">
+                    <div>
+                        <div class="recibo-titulo">NOTA DE ENTREGA</div>
+                        <small id="b-rec-fecha" style="color: #475569; font-size: 0.82rem;"></small>
+                    </div>
+                    <span id="b-rec-estado" class="recibo-estado-pill recibo-estado-pagada">PAGADA</span>
+                </div>
+                <div class="recibo-meta">
+                    <div><b>Cliente:</b> <span id="b-rec-cliente"></span></div>
+                    <div id="b-rec-vendedor-row" style="display: none;"><b>Atendido por:</b> <span id="b-rec-vendedor"></span></div>
+                    <div id="b-rec-ref-row" style="display: none;"><b>Referencia:</b> <span id="b-rec-ref"></span></div>
+                </div>
+                <table class="recibo-tabla">
+                    <thead>
+                        <tr>
+                            <th>Cant.</th>
+                            <th>Producto</th>
+                            <th style="text-align:right;">Subt.</th>
+                        </tr>
+                    </thead>
+                    <tbody id="b-rec-items"></tbody>
+                </table>
+                <div class="recibo-total-box">
+                    <span id="b-rec-total-lbl" style="font-weight: 700; color: #334155;">TOTAL (BCV):</span>
+                    <strong id="b-rec-total-val" style="font-size: 1.4rem; color: #0f172a;">$0.00</strong>
+                </div>
+                <div id="b-rec-pend-row" style="display: none; text-align: right; color: #b91c1c; font-size: 0.84rem; font-weight: 700; margin-top: 6px;"></div>
+                <div class="recibo-footer">¡Gracias por su compra! · Puedes tomar captura o guardar imagen</div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+                <button onclick="compartirOGuardarImagenReciboBolsas()" style="background: #22c55e; color: #052e16; padding: 11px 10px; font-size: 0.9rem;">📸 Guardar / Compartir PNG</button>
+                <button onclick="enviarReciboWhatsAppTextoBolsas()" style="background: #38bdf8; color: #0f172a; padding: 11px 10px; font-size: 0.9rem;">💬 Enviar texto WhatsApp</button>
+            </div>
+            <button onclick="cerrarModal('modal-recibo-bolsas')" class="btn-cancel" style="width: 100%;">Cerrar vista previa</button>
+        </div>
+    </div>
+
     <script src="app.js?v=24"></script>
-    <script src="bolsas.js?v=11"></script>
+    <script src="bolsas.js?v=12"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';

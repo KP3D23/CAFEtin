@@ -1272,11 +1272,33 @@ window.procesarVentaBolsas = async function () {
         }
         if (resFac.error) throw resFac.error;
 
-        const msgInv = historica ? '\n(Sin descontar inventario actual)' : '';
-        alert(esCredito
-            ? ('Factura a cr\u00e9dito cargada a ' + cliente + ' por $' + totalVenta.toFixed(2) + ' ' + monedaFactura + '.' + msgInv)
-            : ('Venta pagada registrada por $' + totalVenta.toFixed(2) + ' ' + monedaFactura + '.' + msgInv)
-        );
+        const itemsRecibo = bolsasCarrito.map(function (it) {
+            return {
+                cantidad: it.cantidad,
+                paquetes: Math.round(it.cantidad * 10),
+                nombre: it.nombre,
+                precio: it.precio,
+                subtotal: round2(it.precio * it.cantidad)
+            };
+        });
+
+        const fechaRecibo = (fechaInput && fechaInput !== hoyLocalYYYYMMDD())
+            ? new Date(fechaInput + 'T12:00:00')
+            : new Date();
+
+        const datosRecibo = {
+            cliente: cliente,
+            fecha: fechaRecibo,
+            pagada: !esCredito,
+            moneda: monedaFactura,
+            total: totalVenta,
+            saldoPendiente: esCredito ? totalVenta : 0,
+            vendedor: vendedorActual,
+            notaRef: notaRef,
+            montoBsRef: bsRef,
+            historica: historica,
+            items: itemsRecibo
+        };
 
         bolsasCarrito = [];
         document.getElementById('b-pos-cliente').value = '';
@@ -1289,6 +1311,7 @@ window.procesarVentaBolsas = async function () {
 
         cambiarTarifaBolsas('NORMAL');
         await cargarTodoBolsas();
+        mostrarReciboFacturaBolsas(datosRecibo);
     } catch (e) {
         alert('Error al guardar la venta: ' + e.message);
     } finally {
@@ -2932,10 +2955,16 @@ window.renderHistorialBolsas = function () {
                     '</div>' +
                     '<div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:6px;">' +
                         '<strong style="color:#4ade80; font-size:1.1rem;">$' + orig.toFixed(2) + ' ' + mon + '</strong>' +
-                        btnAnularHtml +
+                        '<div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">' +
+                            '<button class="btn-ver-recibo-fac" style="background:#334155; color:#f8fafc; padding:5px 9px; font-size:0.78rem; border:1px solid #475569;">🧾 Recibo</button>' +
+                            btnAnularHtml +
+                        '</div>' +
                     '</div>' +
                 '</div>';
 
+            itemDiv.querySelector('.btn-ver-recibo-fac').onclick = function () {
+                mostrarReciboDesdeFacturaGuardada(f);
+            };
             const btnAnular = itemDiv.querySelector('.btn-anular-fac');
             if (btnAnular) {
                 btnAnular.onclick = function () {
@@ -3610,3 +3639,401 @@ function renderListaWhatsAppCentro() {
         cont.appendChild(row);
     });
 }
+
+
+/* =========================================================
+   9. RECIBO / FACTURA COMPARTIBLE (VISTA PREVIA, PNG Y WHATSAPP)
+   ========================================================= */
+let reciboActualBolsas = null;
+
+function mostrarReciboDesdeFacturaGuardada(fac) {
+    const mon = obtenerMonedaFactura(fac);
+    const textoSinTags = String(fac.productos || '').replace(/\s*\[(Esp\.|Divisa \+5%|Hist\.|BCV|USDT)\]/g, '').trim();
+    const partes = textoSinTags ? textoSinTags.split(',') : [];
+    const items = [];
+
+    partes.forEach(function (parte) {
+        const p = parte.trim();
+        if (!p) return;
+        const m = p.match(/^([\d.]+)M\s*\((\d+)p\)\s+(.+)$/);
+        if (m) {
+            items.push({
+                cantidad: parseNum(m[1]),
+                paquetes: parseInt(m[2], 10) || Math.round(parseNum(m[1]) * 10),
+                nombre: m[3].trim(),
+                precio: null,
+                subtotal: null
+            });
+        } else {
+            items.push({
+                cantidad: null,
+                paquetes: null,
+                nombre: p,
+                precio: null,
+                subtotal: null
+            });
+        }
+    });
+
+    mostrarReciboFacturaBolsas({
+        cliente: fac.cliente || 'Cliente General',
+        fecha: fac.fecha ? new Date(fac.fecha) : new Date(),
+        pagada: Boolean(fac.pagada),
+        moneda: mon,
+        total: parseNum(fac.total_original),
+        saldoPendiente: parseNum(fac.saldo_pendiente),
+        vendedor: obtenerVendedorFactura(fac),
+        notaRef: limpiarNotaFactura(fac.nota_ref),
+        montoBsRef: parseNum(fac.monto_bs_ref),
+        historica: String(fac.productos || '').indexOf('[Hist.]') !== -1,
+        items: items
+    });
+}
+
+window.mostrarReciboFacturaBolsas = function (data) {
+    reciboActualBolsas = data;
+    const fechaObj = (data.fecha instanceof Date && !isNaN(data.fecha.getTime())) ? data.fecha : new Date();
+    const fechaStr = fechaObj.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+    const elFecha = document.getElementById('b-rec-fecha');
+    const elEstado = document.getElementById('b-rec-estado');
+    const elCli = document.getElementById('b-rec-cliente');
+    const elVendRow = document.getElementById('b-rec-vendedor-row');
+    const elVend = document.getElementById('b-rec-vendedor');
+    const elRefRow = document.getElementById('b-rec-ref-row');
+    const elRef = document.getElementById('b-rec-ref');
+    const tbody = document.getElementById('b-rec-items');
+    const elTotLbl = document.getElementById('b-rec-total-lbl');
+    const elTotVal = document.getElementById('b-rec-total-val');
+    const elPendRow = document.getElementById('b-rec-pend-row');
+
+    if (elFecha) elFecha.innerText = 'Fecha: ' + fechaStr;
+    if (elEstado) {
+        elEstado.innerText = data.pagada ? 'PAGADA' : 'CRÉDITO / PENDIENTE';
+        elEstado.className = 'recibo-estado-pill ' + (data.pagada ? 'recibo-estado-pagada' : 'recibo-estado-credito');
+    }
+    if (elCli) elCli.innerText = data.cliente;
+
+    if (elVendRow && elVend) {
+        if (data.vendedor) {
+            elVend.innerText = data.vendedor;
+            elVendRow.style.display = 'block';
+        } else {
+            elVendRow.style.display = 'none';
+        }
+    }
+
+    const refPartes = [];
+    if (data.notaRef) refPartes.push(data.notaRef);
+    if (data.montoBsRef > 0) refPartes.push('Bs ' + parseNum(data.montoBsRef).toFixed(2));
+    if (elRefRow && elRef) {
+        if (refPartes.length > 0) {
+            elRef.innerText = refPartes.join(' · ');
+            elRefRow.style.display = 'block';
+        } else {
+            elRefRow.style.display = 'none';
+        }
+    }
+
+    if (tbody) {
+        tbody.innerHTML = '';
+        (data.items || []).forEach(function (it) {
+            const cantTxt = (it.cantidad !== null && it.cantidad !== undefined)
+                ? (it.cantidad + 'M (' + it.paquetes + 'p)')
+                : '—';
+            const precioSubTxt = (it.precio !== null && it.precio !== undefined)
+                ? ('<small style="display:block; color:#64748b; font-size:0.76rem;">$' + parseNum(it.precio).toFixed(2) + ' c/M</small>')
+                : '';
+            const subtTxt = (it.subtotal !== null && it.subtotal !== undefined)
+                ? ('$' + parseNum(it.subtotal).toFixed(2))
+                : '—';
+
+            const tr = document.createElement('tr');
+            tr.innerHTML =
+                '<td style="white-space:nowrap; font-weight:600;">' + escHtml(cantTxt) + '</td>' +
+                '<td><b>' + escHtml(it.nombre) + '</b>' + precioSubTxt + '</td>' +
+                '<td style="text-align:right; font-weight:700; white-space:nowrap;">' + subtTxt + '</td>';
+            tbody.appendChild(tr);
+        });
+    }
+
+    if (elTotLbl) elTotLbl.innerText = 'TOTAL (' + data.moneda + '):';
+    if (elTotVal) elTotVal.innerText = '$' + parseNum(data.total).toFixed(2);
+
+    if (elPendRow) {
+        if (!data.pagada && parseNum(data.saldoPendiente) > 0 && parseNum(data.saldoPendiente) < parseNum(data.total)) {
+            elPendRow.innerText = 'Saldo pendiente actual: $' + parseNum(data.saldoPendiente).toFixed(2) + ' ' + data.moneda;
+            elPendRow.style.display = 'block';
+        } else {
+            elPendRow.style.display = 'none';
+        }
+    }
+
+    abrirModal('modal-recibo-bolsas');
+};
+
+function envolverTextoCanvas(ctx, texto, maxWidth) {
+    const palabras = String(texto || '').split(/\s+/);
+    const lineas = [];
+    let actual = '';
+    palabras.forEach(function (pal) {
+        const prueba = actual ? (actual + ' ' + pal) : pal;
+        if (ctx.measureText(prueba).width > maxWidth && actual) {
+            lineas.push(actual);
+            actual = pal;
+        } else {
+            actual = prueba;
+        }
+    });
+    if (actual) lineas.push(actual);
+    return lineas.length > 0 ? lineas : [''];
+}
+
+function generarCanvasReciboBolsas(data) {
+    const W = 760;
+    const pad = 42;
+    const items = data.items || [];
+
+    const tmpCanvas = document.createElement('canvas');
+    const tmpCtx = tmpCanvas.getContext('2d');
+    tmpCtx.font = 'bold 21px Segoe UI, sans-serif';
+
+    const filasPreparadas = items.map(function (it) {
+        const lineasNom = envolverTextoCanvas(tmpCtx, it.nombre, 360);
+        const alto = Math.max(46, lineasNom.length * 26 + (it.precio !== null ? 24 : 10));
+        return { item: it, lineasNom: lineasNom, alto: alto };
+    });
+
+    const refPartes = [];
+    if (data.notaRef) refPartes.push(data.notaRef);
+    if (data.montoBsRef > 0) refPartes.push('Bs ' + parseNum(data.montoBsRef).toFixed(2));
+
+    let altoMeta = 42;
+    if (data.vendedor) altoMeta += 30;
+    if (refPartes.length > 0) altoMeta += 30;
+
+    const altoTabla = 46 + filasPreparadas.reduce(function (s, f) { return s + f.alto; }, 0);
+    const altoExtraPend = (!data.pagada && parseNum(data.saldoPendiente) > 0 && parseNum(data.saldoPendiente) < parseNum(data.total)) ? 34 : 0;
+    const H = pad + 88 + altoMeta + 18 + altoTabla + 22 + 78 + altoExtraPend + 58 + pad;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 14, W - 28, H - 28);
+
+    let y = pad + 26;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 32px Segoe UI, sans-serif';
+    ctx.fillText('NOTA DE ENTREGA', pad, y);
+
+    const estadoTxt = data.pagada ? 'PAGADA' : 'CRÉDITO / PENDIENTE';
+    ctx.font = '700 18px Segoe UI, sans-serif';
+    const estW = ctx.measureText(estadoTxt).width + 28;
+    const estX = W - pad - estW;
+    ctx.fillStyle = data.pagada ? '#dcfce7' : '#fee2e2';
+    ctx.fillRect(estX, y - 26, estW, 34);
+    ctx.strokeStyle = data.pagada ? '#86efac' : '#fca5a5';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(estX, y - 26, estW, 34);
+    ctx.fillStyle = data.pagada ? '#166534' : '#991b1b';
+    ctx.fillText(estadoTxt, estX + 14, y - 3);
+
+    const fechaObj = (data.fecha instanceof Date && !isNaN(data.fecha.getTime())) ? data.fecha : new Date();
+    const fechaStr = fechaObj.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    y += 28;
+    ctx.fillStyle = '#475569';
+    ctx.font = '500 19px Segoe UI, sans-serif';
+    ctx.fillText('Fecha: ' + fechaStr, pad, y);
+
+    y += 18;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(pad, y);
+    ctx.lineTo(W - pad, y);
+    ctx.stroke();
+
+    y += 34;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 22px Segoe UI, sans-serif';
+    ctx.fillText('Cliente: ' + data.cliente, pad, y);
+
+    if (data.vendedor) {
+        y += 30;
+        ctx.fillStyle = '#334155';
+        ctx.font = '500 19px Segoe UI, sans-serif';
+        ctx.fillText('Atendido por: ' + data.vendedor, pad, y);
+    }
+    if (refPartes.length > 0) {
+        y += 30;
+        ctx.fillStyle = '#334155';
+        ctx.font = '500 19px Segoe UI, sans-serif';
+        ctx.fillText('Referencia: ' + refPartes.join(' · '), pad, y);
+    }
+
+    y += 28;
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(pad, y, W - pad * 2, 40);
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 17px Segoe UI, sans-serif';
+    ctx.fillText('CANT.', pad + 10, y + 26);
+    ctx.fillText('PRODUCTO', pad + 160, y + 26);
+    ctx.textAlign = 'right';
+    ctx.fillText('SUBTOTAL', W - pad - 10, y + 26);
+    ctx.textAlign = 'left';
+    y += 46;
+
+    filasPreparadas.forEach(function (f) {
+        const it = f.item;
+        const cantTxt = (it.cantidad !== null && it.cantidad !== undefined)
+            ? (it.cantidad + 'M (' + it.paquetes + 'p)')
+            : '—';
+        const subtTxt = (it.subtotal !== null && it.subtotal !== undefined)
+            ? ('$' + parseNum(it.subtotal).toFixed(2))
+            : '—';
+
+        ctx.fillStyle = '#334155';
+        ctx.font = '600 19px Segoe UI, sans-serif';
+        ctx.fillText(cantTxt, pad + 10, y + 24);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '700 20px Segoe UI, sans-serif';
+        f.lineasNom.forEach(function (ln, idxLn) {
+            ctx.fillText(ln, pad + 160, y + 24 + (idxLn * 24));
+        });
+
+        if (it.precio !== null && it.precio !== undefined) {
+            ctx.fillStyle = '#64748b';
+            ctx.font = '500 16px Segoe UI, sans-serif';
+            ctx.fillText('$' + parseNum(it.precio).toFixed(2) + ' c/M', pad + 160, y + 24 + (f.lineasNom.length * 24));
+        }
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '700 20px Segoe UI, sans-serif';
+        ctx.fillText(subtTxt, W - pad - 10, y + 24);
+        ctx.textAlign = 'left';
+
+        y += f.alto;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad, y - 4);
+        ctx.lineTo(W - pad, y - 4);
+        ctx.stroke();
+    });
+
+    y += 18;
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(pad, y, W - pad * 2, 74);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad, y, W - pad * 2, 74);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 24px Segoe UI, sans-serif';
+    ctx.fillText('TOTAL (' + data.moneda + '):', pad + 18, y + 46);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 34px Segoe UI, sans-serif';
+    ctx.fillText('$' + parseNum(data.total).toFixed(2), W - pad - 18, y + 49);
+    ctx.textAlign = 'left';
+    y += 84;
+
+    if (altoExtraPend > 0) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#b91c1c';
+        ctx.font = '700 19px Segoe UI, sans-serif';
+        ctx.fillText('Saldo pendiente actual: $' + parseNum(data.saldoPendiente).toFixed(2) + ' ' + data.moneda, W - pad, y + 20);
+        ctx.textAlign = 'left';
+        y += altoExtraPend;
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748b';
+    ctx.font = '500 18px Segoe UI, sans-serif';
+    ctx.fillText('¡Gracias por su compra!', W / 2, y + 36);
+    ctx.textAlign = 'left';
+
+    return canvas;
+}
+
+window.compartirOGuardarImagenReciboBolsas = function () {
+    if (!reciboActualBolsas) return;
+    const canvas = generarCanvasReciboBolsas(reciboActualBolsas);
+    const clienteSlug = String(reciboActualBolsas.cliente || 'Cliente').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 28);
+    const fechaSlug = hoyLocalYYYYMMDD();
+    const nombreArchivo = 'Factura_' + clienteSlug + '_' + fechaSlug + '.png';
+
+    canvas.toBlob(async function (blob) {
+        if (!blob) return alert('No se pudo generar la imagen.');
+
+        try {
+            if (navigator.share && navigator.canShare) {
+                const file = new File([blob], nombreArchivo, { type: 'image/png' });
+                if (navigator.canShare({ files: [file] })) {
+                    await navigator.share({
+                        title: 'Nota de Entrega - ' + reciboActualBolsas.cliente,
+                        files: [file]
+                    });
+                    return;
+                }
+            }
+        } catch (e) {
+            if (e && e.name === 'AbortError') return;
+        }
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = nombreArchivo;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    }, 'image/png');
+};
+
+window.enviarReciboWhatsAppTextoBolsas = function () {
+    if (!reciboActualBolsas) return;
+    const d = reciboActualBolsas;
+    const fechaObj = (d.fecha instanceof Date && !isNaN(d.fecha.getTime())) ? d.fecha : new Date();
+    const fechaStr = fechaObj.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const estadoTxt = d.pagada ? 'PAGADA ✅' : 'CRÉDITO / PENDIENTE 📝';
+
+    const lineas = [
+        '*🧾 NOTA DE ENTREGA*',
+        'Fecha: ' + fechaStr + ' | Estado: ' + estadoTxt,
+        'Cliente: *' + d.cliente + '*',
+        ''
+    ];
+    (d.items || []).forEach(function (it) {
+        const cantTxt = (it.cantidad !== null && it.cantidad !== undefined)
+            ? (it.cantidad + 'M (' + it.paquetes + 'p) ')
+            : '';
+        const subtTxt = (it.subtotal !== null && it.subtotal !== undefined)
+            ? (' — *$' + parseNum(it.subtotal).toFixed(2) + '*')
+            : '';
+        lineas.push('• ' + cantTxt + it.nombre + subtTxt);
+    });
+    lineas.push('');
+    lineas.push('*TOTAL: $' + parseNum(d.total).toFixed(2) + ' ' + d.moneda + '*');
+    if (d.notaRef || d.montoBsRef > 0) {
+        const r = [];
+        if (d.notaRef) r.push(d.notaRef);
+        if (d.montoBsRef > 0) r.push('Bs ' + parseNum(d.montoBsRef).toFixed(2));
+        lineas.push('Ref: ' + r.join(' · '));
+    }
+    lineas.push('¡Gracias por su compra!');
+
+    const tel = obtenerTelefonoCliente(d.cliente);
+    abrirUrlWhatsApp(tel, lineas.join('\n'));
+};
