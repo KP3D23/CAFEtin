@@ -22,6 +22,7 @@ const panels = {
 
 let currentUser = null;
 let currentRole = null;
+let isSuperAdmin = false;
 let deudorActualId = null;
 let deudorActualNombre = null;
 let deudorActualDeuda = null;
@@ -66,20 +67,84 @@ async function cargarApp(user) {
         const { data, error } = await db.from('roles').select('rol').eq('user_id', user.id).single();
         if (error) throw error;
         currentRole = data.rol;
+        isSuperAdmin = (currentRole === 'SUPERADMIN');
         configurarVistasPorRol();
     } catch (error) {
         alert('Error de permisos: verifica que el usuario tenga un rol asignado en la tabla roles.');
     }
 }
 
-function configurarVistasPorRol() {
-    Object.values(panels).forEach(p => p.style.display = 'none');
-    navAdmin.style.display = 'none';
+function ocultarTodosLosModulos() {
+    Object.values(panels).forEach(p => { if (p) p.style.display = 'none'; });
+    if (navAdmin) navAdmin.style.display = 'none';
     if (bolsasWrapper) bolsasWrapper.style.display = 'none';
-
+    const personalWrapper = document.getElementById('personal-wrapper');
+    if (personalWrapper) personalWrapper.style.display = 'none';
+    const superHub = document.getElementById('superadmin-hub');
+    if (superHub) superHub.style.display = 'none';
     const btnSqlAdmin = document.getElementById('btn-sql-admin');
     if (btnSqlAdmin) btnSqlAdmin.style.display = 'none';
+}
 
+window.volverAlHubSuperAdmin = function () {
+    if (!isSuperAdmin) return;
+    ocultarTodosLosModulos();
+    currentRole = 'SUPERADMIN';
+    const superHub = document.getElementById('superadmin-hub');
+    if (superHub) superHub.style.display = 'block';
+    const btnHub = document.getElementById('btn-superadmin-hub');
+    if (btnHub) btnHub.style.display = 'none';
+    const lblEspacio = document.getElementById('header-espacio-actual');
+    if (lblEspacio) lblEspacio.innerText = 'Panel Super Usuario';
+};
+
+window.seleccionarEspacioSuperAdmin = function (espacio) {
+    if (!isSuperAdmin) return;
+    ocultarTodosLosModulos();
+    const btnHub = document.getElementById('btn-superadmin-hub');
+    if (btnHub) btnHub.style.display = 'inline-flex';
+    const lblEspacio = document.getElementById('header-espacio-actual');
+
+    if (espacio === 'CAFETIN') {
+        currentRole = 'ADMIN';
+        if (lblEspacio) lblEspacio.innerText = '☕ Cafetín (Admin)';
+        navAdmin.style.display = 'flex';
+        const btnSqlAdmin = document.getElementById('btn-sql-admin');
+        if (btnSqlAdmin) btnSqlAdmin.style.display = 'inline-flex';
+        mostrarPanel('dashboard');
+        cargarTodo();
+    } else if (espacio === 'BOLSAS_VENDEDOR') {
+        currentRole = 'BOLSAS_VENDEDOR';
+        if (lblEspacio) lblEspacio.innerText = '🚚 Bolsas (Vendedor)';
+        if (bolsasWrapper) bolsasWrapper.style.display = 'block';
+        if (typeof iniciarModuloBolsas === 'function') iniciarModuloBolsas();
+    } else if (espacio === 'BOLSAS_ADMIN') {
+        currentRole = 'BOLSAS';
+        if (lblEspacio) lblEspacio.innerText = '📦 Bolsas (Admin)';
+        if (bolsasWrapper) bolsasWrapper.style.display = 'block';
+        if (typeof iniciarModuloBolsas === 'function') iniciarModuloBolsas();
+    } else if (espacio === 'PERSONAL') {
+        currentRole = 'PERSONAL';
+        if (lblEspacio) lblEspacio.innerText = '💼 Espacio Personal';
+        const personalWrapper = document.getElementById('personal-wrapper');
+        if (personalWrapper) personalWrapper.style.display = 'block';
+        if (typeof iniciarModuloPersonal === 'function') iniciarModuloPersonal();
+    }
+};
+
+function configurarVistasPorRol() {
+    ocultarTodosLosModulos();
+    const btnHub = document.getElementById('btn-superadmin-hub');
+    if (btnHub) btnHub.style.display = 'none';
+    const lblEspacio = document.getElementById('header-espacio-actual');
+    if (lblEspacio) lblEspacio.innerText = '';
+
+    if (currentRole === 'SUPERADMIN') {
+        volverAlHubSuperAdmin();
+        return;
+    }
+
+    const btnSqlAdmin = document.getElementById('btn-sql-admin');
     if (currentRole === 'ADMIN') {
         navAdmin.style.display = 'flex';
         if (btnSqlAdmin) btnSqlAdmin.style.display = 'inline-flex';

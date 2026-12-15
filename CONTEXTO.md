@@ -1,18 +1,20 @@
 # CONTEXTO.md — Estado Técnico del Proyecto CAFEtin
 
-> Última actualización: 2026-12-12 · Rama: `main` (`https://github.com/KP3D23/CAFEtin.git`) · Backend: Supabase (`https://rdoecgupwqhzrxfbrbrf.supabase.co`)
+> Última actualización: 2026-12-15 · Rama: `main` (`https://github.com/KP3D23/CAFEtin.git`) · Backend: Supabase (`https://rdoecgupwqhzrxfbrbrf.supabase.co`)
 
 ## 1. Estructura de Archivos
-- **`index.html`**: Interfaz única (SPA estática) con pantalla de login, Módulo 1 **Cafetín** (`#nav-admin`, `#panel-*`), Módulo 2 **Bolsas** (`#bolsas-wrapper`, `#nav-bolsas`, `.b-panel`) y modales compartidos/específicos (incluyendo `#modal-recibo-bolsas`, `#modal-wa-cafetin`, `#modal-wa-individual`, `#modal-wa-centro`, `#modal-abono-prov-bolsas`, `#modal-nuevo-prod-bolsas`, `#modal-editar-cuenta-bolsas`, `#modal-eliminar-prod-bolsas`).
-- **`app.js`** *(v24)*: Cliente Supabase (`db`), autenticación por roles (`ADMIN`, `PASTOR`, `COBRADOR`, `BOLSAS`, `BOLSAS_VENDEDOR`), utilidades de modales y Consola SQL (`ejecutar_sql_admin`), y toda la lógica del módulo **Cafetín**.
+- **`index.html`**: Interfaz única (SPA estática) con pantalla de login, Hub Super Usuario (`#superadmin-hub`), Módulo 1 **Cafetín** (`#nav-admin`, `#panel-*`), Módulo 2 **Bolsas** (`#bolsas-wrapper`, `#nav-bolsas`, `.b-panel`), Módulo 3 **Espacio Personal** (`#personal-wrapper`, `#nav-personal`, `.p-panel`) y modales.
+- **`app.js`** *(v25)*: Cliente Supabase (`db`), autenticación por roles (`SUPERADMIN`, `ADMIN`, `PASTOR`, `COBRADOR`, `BOLSAS`, `BOLSAS_VENDEDOR`), selector de espacios del Super Usuario (`#btn-superadmin-hub`, `seleccionarEspacioSuperAdmin`, `volverAlHubSuperAdmin`), utilidades de modales/Consola SQL y toda la lógica del módulo **Cafetín**.
 - **`bolsas.js`** *(v12)*: Lógica exclusiva del módulo **Bolsas** (roles `BOLSAS` y `BOLSAS_VENDEDOR`), conversión BCV/USDT, POS con tarifas y facturas históricas, inventario con guardado masivo, deudores FIFO, flujo de aprobación de cobros, exportación a Excel (`.csv`), WhatsApp y generador de Nota de Entrega en imagen PNG (`<canvas>`).
-- **`style.css`** *(v6)*: Estilos oscuros responsivos para ambos módulos + badges de moneda/estado, filas modificadas de inventario y tarjeta blanca imprimible/compartible `.recibo-preview-card`.
+- **`personal.js`** *(v1)*: Lógica exclusiva del **Espacio Personal (Kawa)** (accesible solo desde `SUPERADMIN`), consolidado en **BCV** con cuentas en BCV/USDT (`Me Deben` / `Debo`), ventas y gastos diarios, capturas históricas con Excel y cálculo semanal del **10% Diezmos** + entregas.
+- **`style.css`** *(v7)*: Estilos oscuros responsivos para todos los módulos, tarjetas del Hub Super Usuario, badges de moneda/estado y tarjeta blanca `.recibo-preview-card`.
 
 ---
 
 ## 2. Roles y Permisos (tabla `roles`: `user_id`, `rol`)
 | Rol | Módulo | Vistas y permisos |
 |---|---|---|
+| `SUPERADMIN` | Todos | Índice inicial con 4 espacios (`Cafetín Admin`, `Bolsas Vendedor`, `Bolsas Admin`, `Espacio Personal`) + botón `🏠 Espacios` en el header para alternar sin cerrar sesión (`kawa@cafetin.com`). |
 | `ADMIN` | Cafetín | Dashboard, Punto de Venta, Inventario, Deudores, Fondo Pastor, Libro Mayor, Consola SQL. |
 | `PASTOR` | Cafetín | Dashboard, Fondo Pastor, Libro Mayor. |
 | `COBRADOR` | Cafetín | Solo Deudores. |
@@ -44,6 +46,15 @@
 - `bolsas_proveedores`: `id`, `nombre`, `deuda`, `updated_at`, opcional `moneda` *(respaldo `[USDT]`/`[BCV]` en `nombre`)*.
 - `bolsas_clientes_especiales`: `id`, `nombre` (tarifa Especial ×1.65 BCV; actualmente incluye `Rincón del Grano`).
 - `bolsas_inventario_historial`: `id`, `fecha`, `total_inventario`, `total_me_deben`, `total_debo`, `capital_total`, `ganancia_operativa`, `variacion_capital`, `detalle_json`.
+
+### Módulo Espacio Personal (`personal_*`, exclusivo `SUPERADMIN`)
+- `personal_config` (`id=1`): `tasa_usdt`, `tasa_bcv`, `saldo_diezmos`.
+- `personal_cuentas`: `id`, `tipo` (`ME_DEBEN`/`DEBO`), `descripcion`, `monto`, `moneda` (`BCV`/`USDT`), `orden`, `updated_at`.
+- `personal_ventas`: `id`, `fecha`, `descripcion`, `costo`, `venta`, `ganancia`, `moneda`, `cerrado`.
+- `personal_gastos`: `id`, `fecha`, `concepto`, `monto`, `moneda`, `cerrado`.
+- `personal_cierres`: `id`, `fecha`, `tasa_usdt`, `tasa_bcv`, `total_me_deben`, `total_debo`, `balance_neto`, `variacion_balance`, `ventas_periodo`, `ganancia_periodo`, `gastos_periodo`, `detalle_json`.
+- `personal_diezmos_cierres`: `id`, `fecha`, `ventas_total`, `ganancia_bruta`, `gastos_total`, `ganancia_neta`, `monto_diezmo`.
+- `personal_diezmos_pagos`: `id`, `fecha`, `monto`, `nota`.
 
 ---
 
