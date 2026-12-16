@@ -25,6 +25,7 @@ let pPeriodoDiario = 'hoy';
 let pNegocioDiario = 'TODOS';
 let pEditCuentaId = null;
 let pEditCuentaTipo = 'ME_DEBEN';
+let pEditCuentaPedidoId = null;
 let pFiltroPedidos = 'pendientes';
 let pPedidoImgNueva = null;
 let pPedidoImgEdit = null;
@@ -427,6 +428,13 @@ function pNormalizarCuenta(item) {
     let rawDesc = String((item && item.descripcion) || '').trim();
     const tieneTagDisp = /\s*\[DISPONIBLE\]/i.test(rawDesc);
     let formula = (item && item.formula) ? String(item.formula).trim() : '';
+    let pedidoId = null;
+
+    const matchPed = rawDesc.match(/\s*\[PED:(\d+)\]/i);
+    if (matchPed) {
+        pedidoId = parseInt(matchPed[1], 10);
+        rawDesc = rawDesc.replace(/\s*\[PED:\d+\]/gi, '');
+    }
 
     const matchFx = rawDesc.match(/\s*\[FX:([^\]]+)\]/i);
     if (matchFx) {
@@ -446,7 +454,8 @@ function pNormalizarCuenta(item) {
         monto: pNum(item.monto),
         moneda: item.moneda === 'USDT' ? 'USDT' : 'BCV',
         orden: item.orden || 0,
-        formula: formula
+        formula: formula,
+        pedidoId: pedidoId
     };
 }
 
@@ -461,6 +470,9 @@ async function pGuardarCuentaEnDb(accion, id, datos) {
 
     const construirPayload = function (usarFallbackTipo, usarFallbackFormula) {
         let descFinal = String(datos.descripcion || '').trim();
+        if (datos.pedidoId) {
+            descFinal += ' [PED:' + datos.pedidoId + ']';
+        }
         if (usarFallbackFormula && formulaLimpia) {
             descFinal += ' [FX:' + formulaLimpia + ']';
         }
@@ -963,6 +975,7 @@ window.aplicarMovimientoFormulaCuenta = function (signo) {
 function abrirModalEditarCuentaPersonal(item) {
     pEditCuentaId = item.id;
     pEditCuentaTipo = item.tipo;
+    pEditCuentaPedidoId = item.pedidoId || null;
     const titulos = {
         MI_DINERO: '💵 Editar Mi Dinero Disponible',
         ME_DEBEN: '📥 Editar (Me Deben)',
@@ -996,7 +1009,8 @@ window.guardarEdicionCuentaPersonal = async function () {
             descripcion: desc,
             monto: ev.valor,
             formula: ev.esFormula ? ev.formula : '',
-            moneda: moneda
+            moneda: moneda,
+            pedidoId: pEditCuentaPedidoId
         });
         if (res.error) throw res.error;
 
@@ -2311,6 +2325,12 @@ function renderPedidosPersonal() {
     });
 }
 
+async function pRefrescarBalanceSiAplica() {
+    if (pEsSoloPedidos()) return;
+    await cargarCuentasPersonal();
+    recalcularBalancePersonal();
+}
+
 window.guardarPedidoPersonal = async function () {
     const desc = (document.getElementById('p-ped-desc') ? document.getElementById('p-ped-desc').value : '').trim();
     const precio = Math.max(0, pNum(document.getElementById('p-ped-precio') ? document.getElementById('p-ped-precio').value : 0));
@@ -2345,6 +2365,7 @@ window.guardarPedidoPersonal = async function () {
         limpiarImagenPedido('nuevo');
 
         await cargarPedidosPersonal();
+        await pRefrescarBalanceSiAplica();
     } catch (e) {
         alert('Error guardando pedido: ' + e.message);
     } finally {
@@ -2373,6 +2394,7 @@ async function togglePagoPedidoRapido(id, nuevoPago) {
         }).eq('id', id);
         if (res.error) throw res.error;
         await cargarPedidosPersonal();
+        await pRefrescarBalanceSiAplica();
     } catch (e) {
         alert('Error actualizando pago: ' + e.message);
     }
@@ -2433,6 +2455,7 @@ window.guardarEdicionPedidoPersonal = async function () {
 
         cerrarModal('modal-p-edit-pedido');
         await cargarPedidosPersonal();
+        await pRefrescarBalanceSiAplica();
     } catch (e) {
         alert('Error guardando pedido: ' + e.message);
     } finally {
@@ -2446,6 +2469,7 @@ async function eliminarPedidoPersonal(id, desc) {
         const res = await db.from('personal_pedidos').delete().eq('id', id);
         if (res.error) throw res.error;
         await cargarPedidosPersonal();
+        await pRefrescarBalanceSiAplica();
     } catch (e) {
         alert('Error eliminando pedido: ' + e.message);
     }
