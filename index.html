@@ -842,11 +842,17 @@
                     <!-- 2. VENTAS Y GASTOS DIARIOS -->
                     <section id="p-diario" class="p-panel" style="display: none;">
                         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-                            <h3 id="p-diario-titulo" style="color: #27272a; margin: 0; font-size: 0.95rem; font-weight: 800;">RESUMEN DE HOY (BCV)</h3>
-                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                                <button onclick="cambiarPeriodoPersonal('hoy')" class="compact-toggle" id="btn-pper-hoy" style="background:#18181b; color:#fff; padding:6px 12px; font-size:0.84rem;">Hoy</button>
+                            <h3 id="p-diario-titulo" style="color: #042f2e; margin: 0; font-size: 0.95rem; font-weight: 800;">RESUMEN DE HOY (BCV)</h3>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                                <button onclick="cambiarNegocioDiarioPersonal('TODOS')" class="compact-toggle" id="btn-pneg-TODOS" style="background:#042f2e; color:#f0fdfa; padding:6px 11px; font-size:0.82rem;">Todos</button>
+                                <button onclick="cambiarNegocioDiarioPersonal('KP3D')" class="compact-toggle" id="btn-pneg-KP3D" style="padding:6px 11px; font-size:0.82rem;">🖨️ KP3D</button>
+                                <button onclick="cambiarNegocioDiarioPersonal('BOLSAS')" class="compact-toggle" id="btn-pneg-BOLSAS" style="padding:6px 11px; font-size:0.82rem;">🛍️ Bolsas</button>
+                                <button onclick="cambiarNegocioDiarioPersonal('OTRO')" class="compact-toggle" id="btn-pneg-OTRO" style="padding:6px 11px; font-size:0.82rem;">💼 Otro</button>
+                                <span style="opacity: 0.35; margin: 0 2px;">|</span>
+                                <button onclick="cambiarPeriodoPersonal('hoy')" class="compact-toggle" id="btn-pper-hoy" style="background:#042f2e; color:#f0fdfa; padding:6px 12px; font-size:0.84rem;">Hoy</button>
                                 <button onclick="cambiarPeriodoPersonal('semana')" class="compact-toggle" id="btn-pper-semana" style="padding:6px 12px; font-size:0.84rem;">Semana</button>
                                 <button onclick="cambiarPeriodoPersonal('mes')" class="compact-toggle" id="btn-pper-mes" style="padding:6px 12px; font-size:0.84rem;">Mes</button>
+                                <button onclick="cambiarPeriodoPersonal('anio')" class="compact-toggle" id="btn-pper-anio" style="padding:6px 12px; font-size:0.84rem;">Año</button>
                                 <button onclick="cambiarPeriodoPersonal('todo')" class="compact-toggle" id="btn-pper-todo" style="padding:6px 12px; font-size:0.84rem;">Todo</button>
                             </div>
                         </div>
@@ -874,8 +880,14 @@
                             <!-- REGISTRAR VENTA PERSONAL -->
                             <div class="card">
                                 <div class="card-title" style="color: #047857;">🛒 Registrar Venta Personal</div>
+                                <label>Negocio</label>
+                                <select id="p-v-negocio">
+                                    <option value="KP3D">🖨️ KP3D (Impresión 3D)</option>
+                                    <option value="BOLSAS">🛍️ Bolsas</option>
+                                    <option value="OTRO">💼 Otro</option>
+                                </select>
                                 <label>Descripción</label>
-                                <input type="text" id="p-v-desc" placeholder="Ej: Impresión 3D, Llavero, Servicio...">
+                                <input type="text" id="p-v-desc" placeholder="Ej: Impresión 3D, Llavero, Venta bolsas...">
                                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
                                     <div>
                                         <label>Costo ($)</label>
@@ -909,6 +921,12 @@
                             <!-- REGISTRAR GASTO PERSONAL -->
                             <div class="card">
                                 <div class="card-title" style="color: #b91c1c;">💸 Registrar Gasto Personal</div>
+                                <label>Negocio</label>
+                                <select id="p-g-negocio">
+                                    <option value="KP3D">🖨️ KP3D (Impresión 3D)</option>
+                                    <option value="BOLSAS">🛍️ Bolsas</option>
+                                    <option value="OTRO">💼 Otro / Personal</option>
+                                </select>
                                 <label>Concepto</label>
                                 <input type="text" id="p-g-concepto" placeholder="Ej: Local, Filamento, Comida...">
                                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
@@ -1041,15 +1059,48 @@
                         </div>
                     </section>
 
-                    <!-- 3. DIEZMOS (10% SEMANAL DE GANANCIAS) -->
+                    <!-- 3. DIEZMOS (10% SEMANAL POR NEGOCIO: KP3D / BOLSAS / OTRO) -->
                     <section id="p-diezmos" class="p-panel" style="display: none;">
-                        <div class="card" style="text-align: center;">
-                            <small style="color: #52525b; font-weight: 700; letter-spacing: 0.4px;">🙏 DIEZMOS POR ENTREGAR (10% SEMANAL · BCV)</small>
-                            <h2 style="font-size: 2.6rem; color: #18181b; margin: 10px 0;">$<span id="p-saldo-diezmos">0.00</span></h2>
+                        <div class="glass-kpi-grid glass-kpi-grid-3">
+                            <div class="glass-kpi-card glass-kpi-featured">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Total Diezmos</span>
+                                    <span class="glass-kpi-icon">🙏</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #042f2e;">$<span id="p-saldo-diezmos">0.00</span></div>
+                                <div id="p-dz-otro-pill" class="glass-kpi-sub">Acumulado por entregar (BCV)</div>
+                            </div>
 
-                            <div class="p-dark-inset" style="padding: 14px; border-radius: 14px; margin-bottom: 14px; font-size: 0.9rem; text-align: left;">
-                                <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
-                                    <span>Ventas sin cerrar (BCV):</span>
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Diezmos KP3D</span>
+                                    <span class="glass-kpi-icon">🖨️</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #0f766e;">$<span id="p-saldo-diezmos-kp3d">0.00</span></div>
+                                <div class="glass-kpi-sub">
+                                    <button type="button" onclick="abrirModalEntregaDiezmosPersonal('KP3D')" class="pedido-act-btn" style="padding: 4px 10px; font-size: 0.74rem; margin-top: 2px;">💸 Entregar KP3D</button>
+                                </div>
+                            </div>
+
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Diezmos Bolsas</span>
+                                    <span class="glass-kpi-icon">🛍️</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #0369a1;">$<span id="p-saldo-diezmos-bolsas">0.00</span></div>
+                                <div class="glass-kpi-sub">
+                                    <button type="button" onclick="abrirModalEntregaDiezmosPersonal('BOLSAS')" class="pedido-act-btn" style="padding: 4px 10px; font-size: 0.74rem; margin-top: 2px;">💸 Entregar Bolsas</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-title" style="margin-bottom: 10px;">📊 Semana en Curso (Sin Cerrar · 10% por Negocio)</div>
+
+                            <div class="p-dark-inset" style="padding: 14px; border-radius: 14px; margin-bottom: 12px; font-size: 0.9rem; text-align: left;">
+                                <div id="p-dz-curso-por-negocio" style="margin-bottom: 10px;"></div>
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 5px; border-top: 1px dashed rgba(15,118,110,0.22); padding-top: 8px;">
+                                    <span>Ventas sin cerrar (Total BCV):</span>
                                     <b style="color: #0369a1;">$<span id="p-dz-curso-ventas">0.00</span></b>
                                 </div>
                                 <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
@@ -1065,19 +1116,20 @@
                                     <b>$<span id="p-dz-curso-neta">0.00</span></b>
                                 </div>
                                 <div style="display: flex; justify-content: space-between; font-size: 0.98rem;">
-                                    <span style="color: #b45309 !important; font-weight: 800;">Diezmo 10% estimado:</span>
+                                    <span style="color: #b45309 !important; font-weight: 800;">Diezmo 10% estimado total:</span>
                                     <b style="color: #b45309;">$<span id="p-dz-curso-10">0.00</span></b>
                                 </div>
                             </div>
 
                             <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                                <button id="btn-cerrar-diezmos-personal" onclick="cerrarSemanaDiezmosPersonal()" class="glass-pill-btn glass-pill-primary" style="flex: 1; min-width: 180px; padding: 12px;">✅ Cerrar Semana (10% Diezmos)</button>
-                                <button onclick="abrirModalEntregaDiezmosPersonal()" class="glass-pill-btn" style="flex: 1; min-width: 180px; padding: 12px; background: #facc15; color: #18181b;">💸 Registrar Entrega Diezmos</button>
+                                <button id="btn-cerrar-diezmos-personal" onclick="cerrarSemanaDiezmosPersonal()" class="glass-pill-btn glass-pill-primary" style="flex: 1.2; min-width: 175px; padding: 12px;">✅ Cerrar Semana (10%)</button>
+                                <button onclick="abrirModalEntregaDiezmosPersonal('KP3D')" class="glass-pill-btn" style="flex: 1; min-width: 165px; padding: 12px; background: #facc15; color: #18181b;">💸 Registrar Entrega</button>
+                                <button onclick="abrirModalSumarDiezmoManual()" class="glass-pill-btn" style="flex: 0.9; min-width: 155px; padding: 12px;">➕ Sumar Manual</button>
                             </div>
                         </div>
 
                         <div class="card">
-                            <div class="card-title">📅 Historial de Cierres Semanales (Diezmos)</div>
+                            <div class="card-title">📅 Historial de Cierres y Saldos de Diezmos</div>
                             <div id="p-lista-diezmos-cierres"></div>
                         </div>
 
@@ -1446,7 +1498,14 @@
     <div id="modal-p-liq-diezmos" class="modal-bg">
         <div class="modal-content">
             <h3 style="color: #facc15; margin-bottom: 10px;">🙏 Registrar Entrega de Diezmos</h3>
-            <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px;">Saldo acumulado por entregar: <b style="color: #fff;">$<span id="p-liq-max">0.00</span> BCV</b></p>
+            <label>¿De qué negocio estás entregando?</label>
+            <select id="p-liq-negocio" onchange="actualizarMaxEntregaDiezmos()">
+                <option value="KP3D">🖨️ KP3D</option>
+                <option value="BOLSAS">🛍️ Bolsas</option>
+                <option value="OTRO">💼 Otro</option>
+                <option value="TODOS">🙏 Todos los negocios (Total)</option>
+            </select>
+            <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px;">Saldo disponible (<span id="p-liq-neg-lbl">KP3D</span>): <b style="color: #fff;">$<span id="p-liq-max">0.00</span> BCV</b></p>
             <div style="display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px;">
                 <div style="flex: 1;">
                     <label>Monto entregado (BCV $)</label>
@@ -1457,8 +1516,28 @@
             <label>Nota (Opcional)</label>
             <input type="text" id="p-liq-nota" placeholder="Ej: Diezmos semana del 15/12">
             <div class="modal-btn-row">
-                <button id="btn-p-confirmar-liq" onclick="confirmarEntregaDiezmosPersonal()" class="btn-main" style="background: #facc15; flex: 1;">Guardar Entrega</button>
+                <button id="btn-p-confirmar-liq" onclick="confirmarEntregaDiezmosPersonal()" class="btn-main" style="background: #facc15; color: #18181b; flex: 1;">Guardar Entrega</button>
                 <button onclick="cerrarModal('modal-p-liq-diezmos')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-p-add-diezmo" class="modal-bg">
+        <div class="modal-content">
+            <h3 style="color: #2dd4bf; margin-bottom: 10px;">➕ Sumar Diezmo Manual</h3>
+            <label>Negocio</label>
+            <select id="p-add-dz-negocio">
+                <option value="KP3D">🖨️ KP3D</option>
+                <option value="BOLSAS">🛍️ Bolsas</option>
+                <option value="OTRO">💼 Otro</option>
+            </select>
+            <label>Monto a sumar (BCV $)</label>
+            <input type="number" id="p-add-dz-monto" step="0.01" placeholder="0.00">
+            <label>Nota / Concepto (Opcional)</label>
+            <input type="text" id="p-add-dz-nota" placeholder="Ej: Diezmo ventas de bolsas semana pasada">
+            <div class="modal-btn-row">
+                <button id="btn-p-confirmar-add-dz" onclick="confirmarSumarDiezmoManual()" class="btn-main" style="background: #2dd4bf; color: #042f2e; flex: 1;">Sumar al Saldo</button>
+                <button onclick="cerrarModal('modal-p-add-diezmo')" class="btn-cancel">Cancelar</button>
             </div>
         </div>
     </div>
@@ -1535,7 +1614,7 @@
 
     <script src="app.js?v=27"></script>
     <script src="bolsas.js?v=12"></script>
-    <script src="personal.js?v=5"></script>
+    <script src="personal.js?v=7"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';

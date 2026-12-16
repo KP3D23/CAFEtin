@@ -17,7 +17,12 @@ let pPedidos = [];
 let pTasaUsdt = 1090;
 let pTasaBcv = 922;
 let pSaldoDiezmos = 0;
+let pSaldoDiezmosKp3d = 0;
+let pSaldoDiezmosBolsas = 0;
+let pSaldoDiezmosOtro = 0;
+let pSoportaNegocioCols = true;
 let pPeriodoDiario = 'hoy';
+let pNegocioDiario = 'TODOS';
 let pEditCuentaId = null;
 let pEditCuentaTipo = 'ME_DEBEN';
 let pFiltroPedidos = 'pendientes';
@@ -73,6 +78,43 @@ function pBadgeMoneda(moneda) {
     return moneda === 'USDT'
         ? '<span class="badge-moneda badge-usdt">USDT</span>'
         : '<span class="badge-moneda badge-bcv">BCV</span>';
+}
+
+function pNormalizarNegocio(negRaw, textoFallback) {
+    const up = String(negRaw || '').trim().toUpperCase();
+    if (up === 'KP3D' || up === 'BOLSAS' || up === 'OTRO') return up;
+    const txt = String(textoFallback || '');
+    const m = txt.match(/\[(KP3D|BOLSAS|OTRO)\]/i);
+    if (m) return m[1].toUpperCase();
+    return 'KP3D';
+}
+
+function pLimpiarTagNegocio(str) {
+    return String(str || '').replace(/\s*\[(KP3D|BOLSAS|OTRO)\]\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function pLabelNegocio(neg) {
+    if (neg === 'BOLSAS') return 'Bolsas';
+    if (neg === 'OTRO') return 'Otro';
+    if (neg === 'TODOS') return 'Todos';
+    return 'KP3D';
+}
+
+function pBadgeNegocio(neg) {
+    const n = pNormalizarNegocio(neg, '');
+    if (n === 'BOLSAS') {
+        return '<span class="badge-moneda" style="background:rgba(2,132,199,0.16); color:#0369a1; border:1px solid rgba(2,132,199,0.38);">🛍️ Bolsas</span>';
+    }
+    if (n === 'OTRO') {
+        return '<span class="badge-moneda" style="background:rgba(100,116,139,0.16); color:#475569; border:1px solid rgba(100,116,139,0.38);">💼 Otro</span>';
+    }
+    return '<span class="badge-moneda" style="background:rgba(13,148,136,0.16); color:#0f766e; border:1px solid rgba(13,148,136,0.40);">🖨️ KP3D</span>';
+}
+
+function pEsErrorColumnaFaltante(error) {
+    if (!error) return false;
+    const msg = (String(error.message || '') + ' ' + String(error.details || '')).toLowerCase();
+    return error.code === '42703' || error.code === 'PGRST204' || msg.indexOf('column') !== -1 || msg.indexOf('schema cache') !== -1;
 }
 
 function pSetBtnLoading(btnId, loading, texto) {
@@ -209,6 +251,38 @@ window.cargarTodoPersonal = async function () {
     renderCapturasPersonal();
 };
 
+async function pGuardarConfigPersonalDb(opts) {
+    const u = opts && opts.tasa_usdt !== undefined ? opts.tasa_usdt : pTasaUsdt;
+    const b = opts && opts.tasa_bcv !== undefined ? opts.tasa_bcv : pTasaBcv;
+    const sKp = opts && opts.saldo_kp3d !== undefined ? opts.saldo_kp3d : pSaldoDiezmosKp3d;
+    const sBo = opts && opts.saldo_bolsas !== undefined ? opts.saldo_bolsas : pSaldoDiezmosBolsas;
+    const sOt = opts && opts.saldo_otro !== undefined ? opts.saldo_otro : pSaldoDiezmosOtro;
+    const sTot = opts && opts.saldo_total !== undefined ? opts.saldo_total : pRound2(sKp + sBo + sOt);
+
+    const payloadFull = {
+        id: 1,
+        tasa_usdt: u,
+        tasa_bcv: b,
+        saldo_diezmos: sTot,
+        saldo_diezmos_kp3d: sKp,
+        saldo_diezmos_bolsas: sBo,
+        saldo_diezmos_otro: sOt
+    };
+    const payloadBase = {
+        id: 1,
+        tasa_usdt: u,
+        tasa_bcv: b,
+        saldo_diezmos: sTot
+    };
+
+    let res = await db.from('personal_config').upsert([pSoportaNegocioCols ? payloadFull : payloadBase]);
+    if (res.error && pSoportaNegocioCols && pEsErrorColumnaFaltante(res.error)) {
+        pSoportaNegocioCols = false;
+        res = await db.from('personal_config').upsert([payloadBase]);
+    }
+    return res;
+}
+
 async function cargarConfigPersonal() {
     try {
         const res = await db.from('personal_config').select('*').eq('id', 1).maybeSingle();
@@ -217,6 +291,21 @@ async function cargarConfigPersonal() {
             pTasaUsdt = pNum(res.data.tasa_usdt) || 1090;
             pTasaBcv = pNum(res.data.tasa_bcv) || 922;
             pSaldoDiezmos = pNum(res.data.saldo_diezmos);
+            if (Object.prototype.hasOwnProperty.call(res.data, 'saldo_diezmos_kp3d')) {
+                pSoportaNegocioCols = true;
+                pSaldoDiezmosKp3d = pNum(res.data.saldo_diezmos_kp3d);
+                pSaldoDiezmosBolsas = pNum(res.data.saldo_diezmos_bolsas);
+                pSaldoDiezmosOtro = pNum(res.data.saldo_diezmos_otro);
+                const suma = pRound2(pSaldoDiezmosKp3d + pSaldoDiezmosBolsas + pSaldoDiezmosOtro);
+                if (suma > 0 || pSaldoDiezmos === 0) {
+                    pSaldoDiezmos = suma;
+                }
+            } else {
+                pSoportaNegocioCols = false;
+                pSaldoDiezmosKp3d = pSaldoDiezmos;
+                pSaldoDiezmosBolsas = 0;
+                pSaldoDiezmosOtro = 0;
+            }
         }
     } catch (e) {
         console.warn('personal_config aún no disponible:', e.message);
@@ -243,12 +332,7 @@ window.guardarTasasPersonal = async function () {
 
     pSetBtnLoading('btn-guardar-tasas-personal', true, 'Guardando...');
     try {
-        const res = await db.from('personal_config').upsert([{
-            id: 1,
-            tasa_usdt: u,
-            tasa_bcv: b,
-            saldo_diezmos: pSaldoDiezmos
-        }]);
+        const res = await pGuardarConfigPersonalDb({ tasa_usdt: u, tasa_bcv: b });
         if (res.error) throw res.error;
 
         pTasaUsdt = u;
@@ -881,6 +965,7 @@ window.actualizarPreviewGananciaPersonal = function () {
 };
 
 window.registrarVentaPersonal = async function () {
+    const negocio = pNormalizarNegocio(document.getElementById('p-v-negocio') ? document.getElementById('p-v-negocio').value : 'KP3D', '');
     const desc = document.getElementById('p-v-desc').value.trim();
     const costo = pNum(document.getElementById('p-v-costo').value);
     const venta = pNum(document.getElementById('p-v-venta').value);
@@ -898,13 +983,24 @@ window.registrarVentaPersonal = async function () {
         moneda: mon,
         cerrado: false
     };
+    if (pSoportaNegocioCols) {
+        payload.negocio = negocio;
+    } else {
+        payload.descripcion = '[' + negocio + '] ' + desc;
+    }
     if (fechaInput && fechaInput !== pHoyISO()) {
         payload.fecha = fechaInput + 'T12:00:00';
     }
 
     pSetBtnLoading('btn-guardar-venta-personal', true, 'Guardando...');
     try {
-        const res = await db.from('personal_ventas').insert([payload]);
+        let res = await db.from('personal_ventas').insert([payload]);
+        if (res.error && pSoportaNegocioCols && pEsErrorColumnaFaltante(res.error)) {
+            pSoportaNegocioCols = false;
+            delete payload.negocio;
+            payload.descripcion = '[' + negocio + '] ' + desc;
+            res = await db.from('personal_ventas').insert([payload]);
+        }
         if (res.error) throw res.error;
 
         document.getElementById('p-v-desc').value = '';
@@ -925,6 +1021,7 @@ window.registrarVentaPersonal = async function () {
 };
 
 window.registrarGastoPersonal = async function () {
+    const negocio = pNormalizarNegocio(document.getElementById('p-g-negocio') ? document.getElementById('p-g-negocio').value : 'KP3D', '');
     const concepto = document.getElementById('p-g-concepto').value.trim();
     const monto = pNum(document.getElementById('p-g-monto').value);
     const mon = document.getElementById('p-g-moneda').value;
@@ -938,13 +1035,24 @@ window.registrarGastoPersonal = async function () {
         moneda: mon,
         cerrado: false
     };
+    if (pSoportaNegocioCols) {
+        payload.negocio = negocio;
+    } else {
+        payload.concepto = '[' + negocio + '] ' + concepto;
+    }
     if (fechaInput && fechaInput !== pHoyISO()) {
         payload.fecha = fechaInput + 'T12:00:00';
     }
 
     pSetBtnLoading('btn-guardar-gasto-personal', true, 'Guardando...');
     try {
-        const res = await db.from('personal_gastos').insert([payload]);
+        let res = await db.from('personal_gastos').insert([payload]);
+        if (res.error && pSoportaNegocioCols && pEsErrorColumnaFaltante(res.error)) {
+            pSoportaNegocioCols = false;
+            delete payload.negocio;
+            payload.concepto = '[' + negocio + '] ' + concepto;
+            res = await db.from('personal_gastos').insert([payload]);
+        }
         if (res.error) throw res.error;
 
         document.getElementById('p-g-concepto').value = '';
@@ -962,9 +1070,21 @@ window.registrarGastoPersonal = async function () {
     }
 };
 
+window.cambiarNegocioDiarioPersonal = function (neg) {
+    pNegocioDiario = neg;
+    ['TODOS', 'KP3D', 'BOLSAS', 'OTRO'].forEach(function (n) {
+        const btn = document.getElementById('btn-pneg-' + n);
+        if (btn) {
+            btn.style.background = (n === neg) ? '#042f2e' : 'rgba(255, 255, 255, 0.68)';
+            btn.style.color = (n === neg) ? '#f0fdfa' : '#042f2e';
+        }
+    });
+    renderDiarioPersonal();
+};
+
 window.cambiarPeriodoPersonal = function (periodo) {
     pPeriodoDiario = periodo;
-    ['hoy', 'semana', 'mes', 'todo'].forEach(function (p) {
+    ['hoy', 'semana', 'mes', 'anio', 'todo'].forEach(function (p) {
         const btn = document.getElementById('btn-pper-' + p);
         if (btn) {
             btn.style.background = (p === periodo) ? '#042f2e' : 'rgba(255, 255, 255, 0.68)';
@@ -987,6 +1107,9 @@ function obtenerInicioPeriodoPersonal() {
     if (pPeriodoDiario === 'mes') {
         return new Date(ahora.getFullYear(), ahora.getMonth(), 1);
     }
+    if (pPeriodoDiario === 'anio') {
+        return new Date(ahora.getFullYear(), 0, 1);
+    }
     return new Date(0);
 }
 
@@ -995,14 +1118,24 @@ function renderDiarioPersonal() {
         hoy: 'RESUMEN DE HOY (BCV)',
         semana: 'RESUMEN DE LA SEMANA (Últimos 7 días · BCV)',
         mes: 'RESUMEN DEL MES ACTUAL (BCV)',
+        anio: 'RESUMEN DEL AÑO ACTUAL (BCV)',
         todo: 'RESUMEN HISTÓRICO TOTAL (BCV)'
     };
     const elTit = document.getElementById('p-diario-titulo');
-    if (elTit) elTit.innerText = titulos[pPeriodoDiario] || titulos.hoy;
+    const sufNeg = pNegocioDiario === 'TODOS' ? '' : (' · ' + pLabelNegocio(pNegocioDiario).toUpperCase());
+    if (elTit) elTit.innerText = (titulos[pPeriodoDiario] || titulos.hoy) + sufNeg;
 
     const inicio = obtenerInicioPeriodoPersonal();
-    const ventasFil = pVentas.filter(function (v) { return new Date(v.fecha) >= inicio; });
-    const gastosFil = pGastos.filter(function (g) { return new Date(g.fecha) >= inicio; });
+    const ventasFil = pVentas.filter(function (v) {
+        if (new Date(v.fecha) < inicio) return false;
+        if (pNegocioDiario !== 'TODOS' && pNormalizarNegocio(v.negocio, v.descripcion) !== pNegocioDiario) return false;
+        return true;
+    });
+    const gastosFil = pGastos.filter(function (g) {
+        if (new Date(g.fecha) < inicio) return false;
+        if (pNegocioDiario !== 'TODOS' && pNormalizarNegocio(g.negocio, g.concepto) !== pNegocioDiario) return false;
+        return true;
+    });
 
     let totVendido = 0;
     let totGan = 0;
@@ -1039,17 +1172,19 @@ function renderDiarioPersonal() {
         } else {
             ventasFil.slice(0, 80).forEach(function (v) {
                 const mon = v.moneda === 'USDT' ? 'USDT' : 'BCV';
+                const neg = pNormalizarNegocio(v.negocio, v.descripcion);
+                const descLimpia = pLimpiarTagNegocio(v.descripcion);
                 const fechaStr = new Date(v.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
                 const gan = pNum(v.ganancia);
                 const div = document.createElement('div');
                 div.className = 'historial-item';
-                div.style.borderLeftColor = '#059669';
+                div.style.borderLeftColor = neg === 'BOLSAS' ? '#0284c7' : '#059669';
                 div.innerHTML =
                     '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
                         '<div>' +
-                            '<small style="color:#0369a1; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeMoneda(mon) +
+                            '<small style="color:#0369a1; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeNegocio(neg) + ' ' + pBadgeMoneda(mon) +
                             (v.cerrado ? ' <span class="badge-moneda badge-pagada">CERRADO</span>' : '') + '<br>' +
-                            '<strong style="color:#18181b;">' + pEsc(v.descripcion) + '</strong>' +
+                            '<strong style="color:#18181b;">' + pEsc(descLimpia) + '</strong>' +
                             '<small style="display:block; color:#52525b;">Venta: $' + pNum(v.venta).toFixed(2) + ' | Costo: $' + pNum(v.costo).toFixed(2) + '</small>' +
                         '</div>' +
                         '<div style="display:flex; align-items:center; gap:8px;">' +
@@ -1060,7 +1195,7 @@ function renderDiarioPersonal() {
                             '<button class="btn-del-pv" style="background:rgba(220,38,38,0.12); color:#b91c1c; padding:5px 8px; font-size:0.78rem; border:1px solid rgba(220,38,38,0.22); border-radius:9px;">X</button>' +
                         '</div>' +
                     '</div>';
-                div.querySelector('.btn-del-pv').onclick = function () { eliminarVentaPersonal(v.id, v.descripcion); };
+                div.querySelector('.btn-del-pv').onclick = function () { eliminarVentaPersonal(v.id, descLimpia); };
                 contV.appendChild(div);
             });
         }
@@ -1074,6 +1209,8 @@ function renderDiarioPersonal() {
         } else {
             gastosFil.slice(0, 80).forEach(function (g) {
                 const mon = g.moneda === 'USDT' ? 'USDT' : 'BCV';
+                const neg = pNormalizarNegocio(g.negocio, g.concepto);
+                const concLimpio = pLimpiarTagNegocio(g.concepto);
                 const fechaStr = new Date(g.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
                 const div = document.createElement('div');
                 div.className = 'historial-item';
@@ -1081,16 +1218,16 @@ function renderDiarioPersonal() {
                 div.innerHTML =
                     '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
                         '<div>' +
-                            '<small style="color:#0369a1; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeMoneda(mon) +
+                            '<small style="color:#0369a1; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeNegocio(neg) + ' ' + pBadgeMoneda(mon) +
                             (g.cerrado ? ' <span class="badge-moneda badge-pagada">CERRADO</span>' : '') + '<br>' +
-                            '<strong style="color:#18181b;">' + pEsc(g.concepto) + '</strong>' +
+                            '<strong style="color:#18181b;">' + pEsc(concLimpio) + '</strong>' +
                         '</div>' +
                         '<div style="display:flex; align-items:center; gap:8px;">' +
                             '<strong style="color:#b91c1c;">-$' + pNum(g.monto).toFixed(2) + '</strong>' +
                             '<button class="btn-del-pg" style="background:rgba(220,38,38,0.12); color:#b91c1c; padding:5px 8px; font-size:0.78rem; border:1px solid rgba(220,38,38,0.22); border-radius:9px;">X</button>' +
                         '</div>' +
                     '</div>';
-                div.querySelector('.btn-del-pg').onclick = function () { eliminarGastoPersonal(g.id, g.concepto); };
+                div.querySelector('.btn-del-pg').onclick = function () { eliminarGastoPersonal(g.id, concLimpio); };
                 contG.appendChild(div);
             });
         }
@@ -1144,44 +1281,96 @@ async function cargarDiezmosPersonal() {
 }
 
 function calcularSemanaSinCerrarPersonal() {
-    let ventas = 0;
-    let ganBruta = 0;
-    let gastos = 0;
+    const porNegocio = {
+        KP3D: { ventas: 0, ganBruta: 0, gastos: 0, ganNeta: 0, diezmo10: 0, hayMov: false },
+        BOLSAS: { ventas: 0, ganBruta: 0, gastos: 0, ganNeta: 0, diezmo10: 0, hayMov: false },
+        OTRO: { ventas: 0, ganBruta: 0, gastos: 0, ganNeta: 0, diezmo10: 0, hayMov: false }
+    };
 
     pVentas.forEach(function (v) {
         if (!v.cerrado) {
             const mon = v.moneda === 'USDT' ? 'USDT' : 'BCV';
-            ventas = pRound2(ventas + pConvertirABcv(v.venta, mon));
-            ganBruta = pRound2(ganBruta + pConvertirABcv(v.ganancia, mon));
+            const neg = pNormalizarNegocio(v.negocio, v.descripcion);
+            const bucket = porNegocio[neg] || porNegocio.KP3D;
+            bucket.ventas = pRound2(bucket.ventas + pConvertirABcv(v.venta, mon));
+            bucket.ganBruta = pRound2(bucket.ganBruta + pConvertirABcv(v.ganancia, mon));
+            bucket.hayMov = true;
         }
     });
 
     pGastos.forEach(function (g) {
         if (!g.cerrado) {
             const mon = g.moneda === 'USDT' ? 'USDT' : 'BCV';
-            gastos = pRound2(gastos + pConvertirABcv(g.monto, mon));
+            const neg = pNormalizarNegocio(g.negocio, g.concepto);
+            const bucket = porNegocio[neg] || porNegocio.KP3D;
+            bucket.gastos = pRound2(bucket.gastos + pConvertirABcv(g.monto, mon));
+            bucket.hayMov = true;
         }
     });
 
+    let ventas = 0;
+    let ganBruta = 0;
+    let gastos = 0;
+    let diezmo10 = 0;
+
+    ['KP3D', 'BOLSAS', 'OTRO'].forEach(function (k) {
+        const b = porNegocio[k];
+        b.ganNeta = pRound2(b.ganBruta - b.gastos);
+        b.diezmo10 = b.ganNeta > 0 ? pRound2(b.ganNeta * 0.10) : 0;
+        ventas = pRound2(ventas + b.ventas);
+        ganBruta = pRound2(ganBruta + b.ganBruta);
+        gastos = pRound2(gastos + b.gastos);
+        diezmo10 = pRound2(diezmo10 + b.diezmo10);
+    });
+
     const ganNeta = pRound2(ganBruta - gastos);
-    const diezmo10 = ganNeta > 0 ? pRound2(ganNeta * 0.10) : 0;
-    return { ventas: ventas, ganBruta: ganBruta, gastos: gastos, ganNeta: ganNeta, diezmo10: diezmo10 };
+    return { ventas: ventas, ganBruta: ganBruta, gastos: gastos, ganNeta: ganNeta, diezmo10: diezmo10, porNegocio: porNegocio };
 }
 
 function renderDiezmosPersonal() {
-    const elSaldo = document.getElementById('p-saldo-diezmos');
-    if (elSaldo) elSaldo.innerText = pSaldoDiezmos.toFixed(2);
-
-    const curso = calcularSemanaSinCerrarPersonal();
     const setTxt = function (id, val) {
         const el = document.getElementById(id);
         if (el) el.innerText = val;
     };
+
+    const totalReal = pSoportaNegocioCols
+        ? pRound2(pSaldoDiezmosKp3d + pSaldoDiezmosBolsas + pSaldoDiezmosOtro)
+        : pSaldoDiezmos;
+    pSaldoDiezmos = totalReal;
+
+    setTxt('p-saldo-diezmos', totalReal.toFixed(2));
+    setTxt('p-saldo-diezmos-kp3d', pSaldoDiezmosKp3d.toFixed(2));
+    setTxt('p-saldo-diezmos-bolsas', pSaldoDiezmosBolsas.toFixed(2));
+
+    const elOtroPill = document.getElementById('p-dz-otro-pill');
+    if (elOtroPill) {
+        elOtroPill.innerText = pSaldoDiezmosOtro > 0
+            ? ('Incluye 💼 Otro: $' + pSaldoDiezmosOtro.toFixed(2) + ' BCV')
+            : 'Acumulado por entregar (BCV)';
+    }
+
+    const curso = calcularSemanaSinCerrarPersonal();
     setTxt('p-dz-curso-ventas', curso.ventas.toFixed(2));
     setTxt('p-dz-curso-ganbruta', curso.ganBruta.toFixed(2));
     setTxt('p-dz-curso-gastos', curso.gastos.toFixed(2));
     setTxt('p-dz-curso-neta', curso.ganNeta.toFixed(2));
     setTxt('p-dz-curso-10', curso.diezmo10.toFixed(2));
+
+    const contNeg = document.getElementById('p-dz-curso-por-negocio');
+    if (contNeg) {
+        const bloques = ['KP3D', 'BOLSAS', 'OTRO'].filter(function (k) { return curso.porNegocio[k].hayMov; });
+        if (bloques.length === 0) {
+            contNeg.innerHTML = '<small style="color:#134e4a;">Aún no hay ventas o gastos sin cerrar esta semana.</small>';
+        } else {
+            contNeg.innerHTML = bloques.map(function (k) {
+                const b = curso.porNegocio[k];
+                return '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding:5px 0; border-bottom:1px solid rgba(15,118,110,0.1);">' +
+                    '<span>' + pBadgeNegocio(k) + ' <small style="color:#134e4a;">Neta: $' + b.ganNeta.toFixed(2) + '</small></span>' +
+                    '<b style="color:#b45309;">10%: $' + b.diezmo10.toFixed(2) + '</b>' +
+                '</div>';
+            }).join('');
+        }
+    }
 
     const contC = document.getElementById('p-lista-diezmos-cierres');
     if (contC) {
@@ -1191,13 +1380,20 @@ function renderDiezmosPersonal() {
         } else {
             pDiezmosCierres.forEach(function (c) {
                 const fechaStr = new Date(c.fecha).toLocaleDateString('es-VE');
+                const neg = pNormalizarNegocio(c.negocio, c.nota || '');
+                const esManual = pNum(c.ventas_total) === 0 && pNum(c.ganancia_neta) === 0;
                 contC.innerHTML +=
-                    '<div class="historial-item" style="border-left-color:#0284c7;">' +
-                        '<b style="color:#18181b;">' + fechaStr + '</b>' +
+                    '<div class="historial-item" style="border-left-color:' + (neg === 'BOLSAS' ? '#0284c7' : '#0f766e') + ';">' +
+                        '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                            '<b style="color:#18181b;">' + fechaStr + '</b> ' + pBadgeNegocio(neg) +
+                            (esManual ? ' <span class="badge-moneda" style="background:rgba(245,158,11,0.16); color:#b45309; border:1px solid rgba(245,158,11,0.4);">SALDO / MANUAL</span>' : '') +
+                        '</div>' +
                         '<div style="margin-top:4px; font-size:0.9rem; display:flex; gap:10px; flex-wrap:wrap; color:#3f3f46;">' +
-                            '<span>Ventas: <b style="color:#0369a1;">$' + pNum(c.ventas_total).toFixed(2) + '</b></span>' +
-                            '<span>| Gan. Neta: <b style="color:#047857;">$' + pNum(c.ganancia_neta).toFixed(2) + '</b></span>' +
-                            '<span>| <b>Diezmos (10%): <span style="color:#b45309;">$' + pNum(c.monto_diezmo).toFixed(2) + '</span></b></span>' +
+                            (esManual
+                                ? '<span><b>Diezmo sumado: <span style="color:#b45309;">$' + pNum(c.monto_diezmo).toFixed(2) + '</span></b></span>'
+                                : ('<span>Ventas: <b style="color:#0369a1;">$' + pNum(c.ventas_total).toFixed(2) + '</b></span>' +
+                                   '<span>| Gan. Neta: <b style="color:#047857;">$' + pNum(c.ganancia_neta).toFixed(2) + '</b></span>' +
+                                   '<span>| <b>Diezmos (10%): <span style="color:#b45309;">$' + pNum(c.monto_diezmo).toFixed(2) + '</span></b></span>')) +
                         '</div>' +
                     '</div>';
             });
@@ -1212,11 +1408,13 @@ function renderDiezmosPersonal() {
         } else {
             pDiezmosPagos.forEach(function (p) {
                 const fechaStr = new Date(p.fecha).toLocaleString('es-VE');
+                const neg = pNormalizarNegocio(p.negocio, p.nota || '');
+                const notaLimpia = pLimpiarTagNegocio(p.nota || 'Entrega de Diezmos');
                 contP.innerHTML +=
                     '<div class="historial-item" style="border-left-color:#dc2626; display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
                         '<div>' +
-                            '<small style="color:#71717a;">' + fechaStr + '</small><br>' +
-                            '<strong style="color:#18181b;">' + pEsc(p.nota || 'Entrega de Diezmos') + '</strong>' +
+                            '<small style="color:#71717a;">' + fechaStr + '</small> ' + pBadgeNegocio(neg) + '<br>' +
+                            '<strong style="color:#18181b;">' + pEsc(notaLimpia) + '</strong>' +
                         '</div>' +
                         '<b style="color:#b91c1c; font-size:1.05rem;">-$' + pNum(p.monto).toFixed(2) + '</b>' +
                     '</div>';
@@ -1233,25 +1431,33 @@ window.cerrarSemanaDiezmosPersonal = async function () {
     }
 
     const curso = calcularSemanaSinCerrarPersonal();
+    const detLineas = ['KP3D', 'BOLSAS', 'OTRO']
+        .filter(function (k) { return curso.porNegocio[k].hayMov; })
+        .map(function (k) {
+            const b = curso.porNegocio[k];
+            return '• ' + pLabelNegocio(k) + ': Gan. Neta $' + b.ganNeta.toFixed(2) + ' → Diezmo 10%: $' + b.diezmo10.toFixed(2);
+        }).join('\n');
+
     const ok = confirm(
-        '¿Cerrar semana y calcular el 10% de Diezmos?\n\n' +
-        'Ventas (BCV): $' + curso.ventas.toFixed(2) + '\n' +
-        'Ganancia Bruta: $' + curso.ganBruta.toFixed(2) + '\n' +
-        'Gastos: -$' + curso.gastos.toFixed(2) + '\n' +
-        'Ganancia Neta: $' + curso.ganNeta.toFixed(2) + '\n' +
-        '🙏 Diezmos (10%): $' + curso.diezmo10.toFixed(2)
+        '¿Cerrar semana y sumar el 10% de Diezmos por negocio?\n\n' +
+        detLineas + '\n\n' +
+        '🙏 Total Diezmos a sumar: $' + curso.diezmo10.toFixed(2) + ' BCV'
     );
     if (!ok) return;
 
     pSetBtnLoading('btn-cerrar-diezmos-personal', true, 'Cerrando semana...');
     try {
-        const nuevoSaldo = pRound2(pSaldoDiezmos + curso.diezmo10);
-        const rCfg = await db.from('personal_config').upsert([{
-            id: 1,
-            tasa_usdt: pTasaUsdt,
-            tasa_bcv: pTasaBcv,
-            saldo_diezmos: nuevoSaldo
-        }]);
+        const nKp = pRound2(pSaldoDiezmosKp3d + curso.porNegocio.KP3D.diezmo10);
+        const nBo = pRound2(pSaldoDiezmosBolsas + curso.porNegocio.BOLSAS.diezmo10);
+        const nOt = pRound2(pSaldoDiezmosOtro + curso.porNegocio.OTRO.diezmo10);
+        const nTot = pRound2(nKp + nBo + nOt);
+
+        const rCfg = await pGuardarConfigPersonalDb({
+            saldo_kp3d: nKp,
+            saldo_bolsas: nBo,
+            saldo_otro: nOt,
+            saldo_total: nTot
+        });
         if (rCfg.error) throw rCfg.error;
 
         if (sinCerrarV.length > 0) {
@@ -1263,14 +1469,26 @@ window.cerrarSemanaDiezmosPersonal = async function () {
             if (rg.error) throw rg.error;
         }
 
-        const rIns = await db.from('personal_diezmos_cierres').insert([{
-            ventas_total: curso.ventas,
-            ganancia_bruta: curso.ganBruta,
-            gastos_total: curso.gastos,
-            ganancia_neta: curso.ganNeta,
-            monto_diezmo: curso.diezmo10
-        }]);
-        if (rIns.error) throw rIns.error;
+        const activos = ['KP3D', 'BOLSAS', 'OTRO'].filter(function (k) { return curso.porNegocio[k].hayMov; });
+        for (let i = 0; i < activos.length; i++) {
+            const k = activos[i];
+            const b = curso.porNegocio[k];
+            const rowC = {
+                ventas_total: b.ventas,
+                ganancia_bruta: b.ganBruta,
+                gastos_total: b.gastos,
+                ganancia_neta: b.ganNeta,
+                monto_diezmo: b.diezmo10
+            };
+            if (pSoportaNegocioCols) rowC.negocio = k;
+            let rIns = await db.from('personal_diezmos_cierres').insert([rowC]);
+            if (rIns.error && pSoportaNegocioCols && pEsErrorColumnaFaltante(rIns.error)) {
+                pSoportaNegocioCols = false;
+                delete rowC.negocio;
+                rIns = await db.from('personal_diezmos_cierres').insert([rowC]);
+            }
+            if (rIns.error) throw rIns.error;
+        }
 
         alert('✅ Semana cerrada.\n🙏 Diezmos (10%) sumados: $' + curso.diezmo10.toFixed(2) + ' BCV');
         await cargarTodoPersonal();
@@ -1281,47 +1499,156 @@ window.cerrarSemanaDiezmosPersonal = async function () {
     }
 };
 
-window.abrirModalEntregaDiezmosPersonal = function () {
-    document.getElementById('p-liq-max').innerText = pSaldoDiezmos.toFixed(2);
+function pSaldoDiezmoPorNegocio(neg) {
+    if (neg === 'KP3D') return pSaldoDiezmosKp3d;
+    if (neg === 'BOLSAS') return pSaldoDiezmosBolsas;
+    if (neg === 'OTRO') return pSaldoDiezmosOtro;
+    return pSaldoDiezmos;
+}
+
+window.actualizarMaxEntregaDiezmos = function () {
+    const sel = document.getElementById('p-liq-negocio');
+    const neg = sel ? sel.value : 'KP3D';
+    const maxVal = pSaldoDiezmoPorNegocio(neg);
+    const elMax = document.getElementById('p-liq-max');
+    const elLbl = document.getElementById('p-liq-neg-lbl');
+    if (elMax) elMax.innerText = maxVal.toFixed(2);
+    if (elLbl) elLbl.innerText = pLabelNegocio(neg);
+};
+
+window.abrirModalEntregaDiezmosPersonal = function (negDefault) {
+    const sel = document.getElementById('p-liq-negocio');
+    if (sel) sel.value = negDefault || 'KP3D';
+    actualizarMaxEntregaDiezmos();
     document.getElementById('p-liq-monto').value = '';
     document.getElementById('p-liq-nota').value = '';
     abrirModal('modal-p-liq-diezmos');
 };
 
 window.llenarEntregaTotalDiezmos = function () {
-    document.getElementById('p-liq-monto').value = pSaldoDiezmos.toFixed(2);
+    const sel = document.getElementById('p-liq-negocio');
+    const neg = sel ? sel.value : 'KP3D';
+    document.getElementById('p-liq-monto').value = pSaldoDiezmoPorNegocio(neg).toFixed(2);
 };
 
 window.confirmarEntregaDiezmosPersonal = async function () {
+    const sel = document.getElementById('p-liq-negocio');
+    const neg = sel ? sel.value : 'KP3D';
+    const maxNeg = pSaldoDiezmoPorNegocio(neg);
     const monto = pRound2(pNum(document.getElementById('p-liq-monto').value));
-    const nota = document.getElementById('p-liq-nota').value.trim() || 'Entrega de Diezmos';
+    const notaRaw = document.getElementById('p-liq-nota').value.trim();
+    const notaBase = notaRaw || ('Entrega de Diezmos (' + pLabelNegocio(neg) + ')');
+
     if (monto <= 0) return alert('Ingresa un monto mayor a 0.');
-    if (monto > pRound2(pSaldoDiezmos + 0.01)) return alert('No puedes entregar más del saldo acumulado ($' + pSaldoDiezmos.toFixed(2) + ').');
+    if (monto > pRound2(maxNeg + 0.01)) return alert('No puedes entregar más del saldo de ' + pLabelNegocio(neg) + ' ($' + maxNeg.toFixed(2) + ').');
 
     pSetBtnLoading('btn-p-confirmar-liq', true, 'Guardando...');
     try {
-        const nuevoSaldo = Math.max(0, pRound2(pSaldoDiezmos - monto));
-        const rCfg = await db.from('personal_config').upsert([{
-            id: 1,
-            tasa_usdt: pTasaUsdt,
-            tasa_bcv: pTasaBcv,
-            saldo_diezmos: nuevoSaldo
-        }]);
+        let nKp = pSaldoDiezmosKp3d;
+        let nBo = pSaldoDiezmosBolsas;
+        let nOt = pSaldoDiezmosOtro;
+
+        if (neg === 'KP3D') {
+            nKp = Math.max(0, pRound2(nKp - monto));
+        } else if (neg === 'BOLSAS') {
+            nBo = Math.max(0, pRound2(nBo - monto));
+        } else if (neg === 'OTRO') {
+            nOt = Math.max(0, pRound2(nOt - monto));
+        } else {
+            let rest = monto;
+            const dKp = Math.min(nKp, rest); nKp = pRound2(nKp - dKp); rest = pRound2(rest - dKp);
+            const dBo = Math.min(nBo, rest); nBo = pRound2(nBo - dBo); rest = pRound2(rest - dBo);
+            const dOt = Math.min(nOt, rest); nOt = pRound2(nOt - dOt);
+        }
+        const nTot = pSoportaNegocioCols ? pRound2(nKp + nBo + nOt) : Math.max(0, pRound2(pSaldoDiezmos - monto));
+
+        const rCfg = await pGuardarConfigPersonalDb({
+            saldo_kp3d: nKp,
+            saldo_bolsas: nBo,
+            saldo_otro: nOt,
+            saldo_total: nTot
+        });
         if (rCfg.error) throw rCfg.error;
 
-        const rPag = await db.from('personal_diezmos_pagos').insert([{
+        const negPago = (neg === 'TODOS') ? 'KP3D' : neg;
+        const rowPag = {
             monto: monto,
-            nota: nota
-        }]);
+            nota: pSoportaNegocioCols ? notaBase : ('[' + negPago + '] ' + notaBase)
+        };
+        if (pSoportaNegocioCols) rowPag.negocio = negPago;
+
+        let rPag = await db.from('personal_diezmos_pagos').insert([rowPag]);
+        if (rPag.error && pSoportaNegocioCols && pEsErrorColumnaFaltante(rPag.error)) {
+            pSoportaNegocioCols = false;
+            delete rowPag.negocio;
+            rowPag.nota = '[' + negPago + '] ' + notaBase;
+            rPag = await db.from('personal_diezmos_pagos').insert([rowPag]);
+        }
         if (rPag.error) throw rPag.error;
 
         cerrarModal('modal-p-liq-diezmos');
-        alert('✅ Entrega de Diezmos registrada por $' + monto.toFixed(2) + ' BCV.');
+        alert('✅ Entrega de Diezmos (' + pLabelNegocio(neg) + ') registrada por $' + monto.toFixed(2) + ' BCV.');
         await cargarTodoPersonal();
     } catch (e) {
         alert('Error registrando entrega: ' + e.message);
     } finally {
         pSetBtnLoading('btn-p-confirmar-liq', false);
+    }
+};
+
+window.abrirModalSumarDiezmoManual = function () {
+    document.getElementById('p-add-dz-negocio').value = 'KP3D';
+    document.getElementById('p-add-dz-monto').value = '';
+    document.getElementById('p-add-dz-nota').value = '';
+    abrirModal('modal-p-add-diezmo');
+};
+
+window.confirmarSumarDiezmoManual = async function () {
+    const neg = pNormalizarNegocio(document.getElementById('p-add-dz-negocio').value, '');
+    const monto = pRound2(pNum(document.getElementById('p-add-dz-monto').value));
+    if (monto <= 0) return alert('Ingresa un monto mayor a 0.');
+
+    pSetBtnLoading('btn-p-confirmar-add-dz', true, 'Guardando...');
+    try {
+        let nKp = pSaldoDiezmosKp3d;
+        let nBo = pSaldoDiezmosBolsas;
+        let nOt = pSaldoDiezmosOtro;
+        if (neg === 'KP3D') nKp = pRound2(nKp + monto);
+        else if (neg === 'BOLSAS') nBo = pRound2(nBo + monto);
+        else nOt = pRound2(nOt + monto);
+        const nTot = pSoportaNegocioCols ? pRound2(nKp + nBo + nOt) : pRound2(pSaldoDiezmos + monto);
+
+        const rCfg = await pGuardarConfigPersonalDb({
+            saldo_kp3d: nKp,
+            saldo_bolsas: nBo,
+            saldo_otro: nOt,
+            saldo_total: nTot
+        });
+        if (rCfg.error) throw rCfg.error;
+
+        const rowC = {
+            ventas_total: 0,
+            ganancia_bruta: 0,
+            gastos_total: 0,
+            ganancia_neta: 0,
+            monto_diezmo: monto
+        };
+        if (pSoportaNegocioCols) rowC.negocio = neg;
+        let rIns = await db.from('personal_diezmos_cierres').insert([rowC]);
+        if (rIns.error && pSoportaNegocioCols && pEsErrorColumnaFaltante(rIns.error)) {
+            pSoportaNegocioCols = false;
+            delete rowC.negocio;
+            rIns = await db.from('personal_diezmos_cierres').insert([rowC]);
+        }
+        if (rIns.error) throw rIns.error;
+
+        cerrarModal('modal-p-add-diezmo');
+        alert('✅ Sumados $' + monto.toFixed(2) + ' BCV a Diezmos de ' + pLabelNegocio(neg) + '.');
+        await cargarTodoPersonal();
+    } catch (e) {
+        alert('Error sumando diezmo manual: ' + e.message);
+    } finally {
+        pSetBtnLoading('btn-p-confirmar-add-dz', false);
     }
 };
 
