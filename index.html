@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sistema de Gestión - ERP</title>
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=9">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -663,263 +663,339 @@
         </div>
 
         <!-- ================================================= -->
-        <!-- MÓDULO 3: ESPACIO PERSONAL (KAWA · CONSOLIDADO BCV) -->
+        <!-- MÓDULO 3: ESPACIO PERSONAL (GLASSY DASHBOARD V2)  -->
         <!-- ================================================= -->
         <div id="personal-wrapper" style="display: none;">
-            <nav id="nav-personal" style="display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap;">
-                <button onclick="mostrarPanelPersonal('p-balance')" class="btn-sec" id="btn-nav-p-balance">📊 Balance</button>
-                <button onclick="mostrarPanelPersonal('p-diario')" class="btn-sec" id="btn-nav-p-diario">💰 Ventas y Gastos</button>
-                <button onclick="mostrarPanelPersonal('p-diezmos')" class="btn-sec" id="btn-nav-p-diezmos">🙏 Diezmos (10%)</button>
-                <button onclick="mostrarPanelPersonal('p-capturas')" class="btn-sec" id="btn-nav-p-capturas">📚 Capturas</button>
-            </nav>
+            <div class="glass-shell">
+                <!-- SIDEBAR FLOTANTE DE CRISTAL -->
+                <nav id="nav-personal" class="glass-sidebar">
+                    <button onclick="mostrarPanelPersonal('p-balance')" class="glass-nav-btn active" id="btn-nav-p-balance" title="Balance">
+                        <span class="g-ico">📊</span>
+                        <span>Balance</span>
+                    </button>
+                    <button onclick="mostrarPanelPersonal('p-diario')" class="glass-nav-btn" id="btn-nav-p-diario" title="Ventas y Gastos">
+                        <span class="g-ico">💰</span>
+                        <span>Diario</span>
+                    </button>
+                    <button onclick="mostrarPanelPersonal('p-diezmos')" class="glass-nav-btn" id="btn-nav-p-diezmos" title="Diezmos 10%">
+                        <span class="g-ico">🙏</span>
+                        <span>Diezmos</span>
+                    </button>
+                    <button onclick="mostrarPanelPersonal('p-capturas')" class="glass-nav-btn" id="btn-nav-p-capturas" title="Capturas">
+                        <span class="g-ico">📸</span>
+                        <span>Capturas</span>
+                    </button>
+                </nav>
 
-            <!-- 1. BALANCE PERSONAL (ME DEBEN / DEBO EN BCV) -->
-            <section id="p-balance" class="p-panel" style="display: none;">
-                <div class="card" style="border-color: #c084fc;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
-                        <div class="card-title" style="margin: 0; color: #d8b4fe;">💼 Balance Personal (Consolidado en BCV)</div>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <button onclick="copiarBalancePersonalWhatsApp()" style="background: #22c55e; color: #052e16; padding: 9px 13px; font-size: 0.88rem;">📋 Copiar WhatsApp</button>
-                            <button id="btn-guardar-captura-personal" onclick="guardarCapturaPersonal()" style="background: #facc15; color: #0f172a; padding: 9px 14px; font-size: 0.88rem;">📸 Guardar Captura</button>
-                        </div>
-                    </div>
-
-                    <div class="grid-stats" style="margin-bottom: 0;">
-                        <div class="stat-box" style="background: #0f172a; border-color: #4ade80;">
-                            <small style="color: #4ade80;">ME DEBEN / SALDOS (BCV)</small>
-                            <strong style="color: #4ade80;">$<span id="p-tot-medeben">0.00</span></strong>
-                        </div>
-                        <div class="stat-box" style="background: #0f172a; border-color: #f87171;">
-                            <small style="color: #f87171;">DEBO (BCV)</small>
-                            <strong style="color: #f87171;">$<span id="p-tot-debo">0.00</span></strong>
-                        </div>
-                        <div class="stat-box" style="background: #0f172a; border-color: #facc15;">
-                            <small style="color: #facc15;">= BALANCE NETO (BCV)</small>
-                            <strong id="p-tot-neto-wrap" style="color: #facc15;">$<span id="p-tot-neto">0.00</span></strong>
-                            <small id="p-tot-neto-usdt" style="color: #94a3b8; font-size: 0.74rem; margin-top: 3px; text-transform: none;"></small>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="card" style="border-color: #38bdf8; padding: 14px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <!-- CONTENIDO PRINCIPAL DE CRISTAL -->
+                <div class="glass-main">
+                    <div class="glass-hero-bar">
                         <div>
-                            <span style="font-weight: 700; color: #38bdf8;">💱 Tasas Personales (USDT → BCV):</span>
-                            <small id="p-ratio-info" style="display: block; color: #94a3b8; font-size: 0.78rem;">Factor de conversión actual</small>
+                            <div id="p-saludo-titulo" class="glass-greeting">Buen día, Kawa</div>
+                            <div id="p-saludo-fecha" class="glass-subtitle">Espacio Personal · Consolidado en BCV</div>
                         </div>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                            <span style="color: #94a3b8; font-size: 0.9rem;">USDT:</span>
-                            <input type="number" id="p-tasa-usdt" step="0.01" value="1090" style="width: 95px; margin-bottom: 0; padding: 8px;">
-                            <span style="color: #94a3b8; font-size: 0.9rem;">BCV:</span>
-                            <input type="number" id="p-tasa-bcv" step="0.01" value="922" style="width: 95px; margin-bottom: 0; padding: 8px;">
-                            <button id="btn-guardar-tasas-personal" onclick="guardarTasasPersonal()" style="background: #38bdf8; color: #0f172a; padding: 9px 14px;">💾 Guardar Tasas</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="personal-split">
-                    <!-- COLUMNA ME DEBEN -->
-                    <div class="card" style="border-color: #4ade80;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                            <div class="card-title" style="margin: 0; color: #4ade80;">📥 ME DEBEN / SALDOS</div>
-                            <strong style="color: #4ade80; font-size: 1.15rem;">$<span id="p-box-medeben">0.00</span> <small style="font-size: 0.72rem; color: #94a3b8;">BCV</small></strong>
-                        </div>
-
-                        <div id="p-lista-medeben"></div>
-
-                        <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
-                            <input type="text" id="p-md-desc" placeholder="Ej: USDT Binance, Efvo, Alfredo..." style="flex: 2; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                            <input type="number" id="p-md-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 75px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                            <select id="p-md-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
-                                <option value="BCV">BCV</option>
-                                <option value="USDT">USDT</option>
-                            </select>
-                            <button onclick="agregarCuentaPersonal('ME_DEBEN')" style="background: #4ade80; color: #0f172a; padding: 8px 13px;">+</button>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button onclick="copiarBalancePersonalWhatsApp()" class="glass-pill-btn">📋 WhatsApp</button>
+                            <button id="btn-guardar-captura-personal" onclick="guardarCapturaPersonal()" class="glass-pill-btn glass-pill-primary">📸 Guardar Captura</button>
                         </div>
                     </div>
 
-                    <!-- COLUMNA DEBO -->
-                    <div class="card" style="border-color: #f87171;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                            <div class="card-title" style="margin: 0; color: #f87171;">📤 DEBO</div>
-                            <strong style="color: #f87171; font-size: 1.15rem;">$<span id="p-box-debo">0.00</span> <small style="font-size: 0.72rem; color: #94a3b8;">BCV</small></strong>
-                        </div>
-
-                        <div id="p-lista-debo"></div>
-
-                        <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
-                            <input type="text" id="p-db-desc" placeholder="Ej: Bolsas, Cafetín, Jefferson..." style="flex: 2; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                            <input type="number" id="p-db-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 75px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                            <select id="p-db-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
-                                <option value="BCV">BCV</option>
-                                <option value="USDT">USDT</option>
-                            </select>
-                            <button onclick="agregarCuentaPersonal('DEBO')" style="background: #f87171; color: #fff; padding: 8px 13px;">+</button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- 2. VENTAS Y GASTOS DIARIOS -->
-            <section id="p-diario" class="p-panel" style="display: none;">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                    <h3 id="p-diario-titulo" style="color: #94a3b8; margin: 0; font-size: 0.92rem;">RESUMEN DE HOY (BCV)</h3>
-                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                        <button onclick="cambiarPeriodoPersonal('hoy')" class="compact-toggle" id="btn-pper-hoy" style="background:#38bdf8; color:#0f172a; padding:6px 11px; font-size:0.84rem;">Hoy</button>
-                        <button onclick="cambiarPeriodoPersonal('semana')" class="compact-toggle" id="btn-pper-semana" style="padding:6px 11px; font-size:0.84rem;">Semana</button>
-                        <button onclick="cambiarPeriodoPersonal('mes')" class="compact-toggle" id="btn-pper-mes" style="padding:6px 11px; font-size:0.84rem;">Mes</button>
-                        <button onclick="cambiarPeriodoPersonal('todo')" class="compact-toggle" id="btn-pper-todo" style="padding:6px 11px; font-size:0.84rem;">Todo</button>
-                    </div>
-                </div>
-
-                <div class="grid-stats">
-                    <div class="stat-box">
-                        <small>Vendido (BCV)</small>
-                        <strong style="color: #38bdf8;">$<span id="p-res-vendido">0.00</span></strong>
-                    </div>
-                    <div class="stat-box">
-                        <small>Ganancia Ventas (BCV)</small>
-                        <strong style="color: #4ade80;">$<span id="p-res-ganancia">0.00</span></strong>
-                    </div>
-                    <div class="stat-box">
-                        <small>Gastos (BCV)</small>
-                        <strong style="color: #f87171;">$<span id="p-res-gastos">0.00</span></strong>
-                    </div>
-                    <div class="stat-box" style="border-color: #facc15;">
-                        <small>Neto (Gan. − Gastos)</small>
-                        <strong id="p-res-neto-wrap" style="color: #facc15;">$<span id="p-res-neto">0.00</span></strong>
-                    </div>
-                </div>
-
-                <div class="personal-split">
-                    <!-- REGISTRAR VENTA PERSONAL -->
-                    <div class="card" style="border-color: #4ade80;">
-                        <div class="card-title" style="color: #4ade80;">🛒 Registrar Venta Personal</div>
-                        <label>Descripción</label>
-                        <input type="text" id="p-v-desc" placeholder="Ej: Impresión 3D, Llavero, Servicio...">
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <div>
-                                <label>Costo ($)</label>
-                                <input type="number" id="p-v-costo" step="0.01" value="0" oninput="actualizarPreviewGananciaPersonal()">
+                    <!-- 1. BALANCE PERSONAL (GLASSY BENTO + GRÁFICOS + 3 SECCIONES) -->
+                    <section id="p-balance" class="p-panel" style="display: none;">
+                        <div class="glass-kpi-grid">
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Mi Dinero</span>
+                                    <span class="glass-kpi-icon">💵</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #0369a1;">$<span id="p-tot-dinero">0.00</span></div>
+                                <div class="glass-kpi-sub">Disponible (BCV)</div>
                             </div>
-                            <div>
-                                <label>Venta ($)</label>
-                                <input type="number" id="p-v-venta" step="0.01" placeholder="0.00" oninput="actualizarPreviewGananciaPersonal()">
+
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">+ Me Deben</span>
+                                    <span class="glass-kpi-icon">📥</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #047857;">$<span id="p-tot-medeben">0.00</span></div>
+                                <div class="glass-kpi-sub">Por Cobrar (BCV)</div>
+                            </div>
+
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">− Debo</span>
+                                    <span class="glass-kpi-icon">📤</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #b91c1c;">$<span id="p-tot-debo">0.00</span></div>
+                                <div class="glass-kpi-sub">Por Pagar (BCV)</div>
+                            </div>
+
+                            <div class="glass-kpi-card glass-kpi-featured">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">= Balance Neto</span>
+                                    <span class="glass-kpi-icon">✨</span>
+                                </div>
+                                <div id="p-tot-neto-wrap" class="glass-kpi-value">$<span id="p-tot-neto">0.00</span></div>
+                                <div id="p-tot-neto-usdt" class="glass-kpi-sub">≈ $0.00 USDT</div>
                             </div>
                         </div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <div>
-                                <label>Moneda</label>
-                                <select id="p-v-moneda" onchange="actualizarPreviewGananciaPersonal()">
-                                    <option value="BCV">BCV ($)</option>
-                                    <option value="USDT">USDT ($)</option>
+
+                        <!-- GRÁFICOS EN VIVO ESTILO GLASSY V2 -->
+                        <div class="glass-charts-grid">
+                            <div class="glass-panel-card" style="margin-bottom: 0;">
+                                <div class="glass-panel-title">📈 Evolución y Flujo (BCV)</div>
+                                <div id="p-chart-evolucion" style="width: 100%; min-height: 175px;"></div>
+                            </div>
+                            <div class="glass-panel-card" style="margin-bottom: 0;">
+                                <div class="glass-panel-title">🍩 Distribución del Balance</div>
+                                <div id="p-chart-donut" style="width: 100%; min-height: 175px;"></div>
+                            </div>
+                        </div>
+
+                        <div class="card" style="padding: 14px; margin-top: 14px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                                <div>
+                                    <span style="font-weight: 800; color: #18181b;">💱 Tasas Personales (USDT → BCV)</span>
+                                    <small id="p-ratio-info" style="display: block; color: #52525b; font-size: 0.78rem;">Factor de conversión actual</small>
+                                </div>
+                                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                                    <span style="color: #52525b; font-size: 0.88rem; font-weight: 600;">USDT:</span>
+                                    <input type="number" id="p-tasa-usdt" step="0.01" value="1090" style="width: 92px; margin-bottom: 0; padding: 7px 9px;">
+                                    <span style="color: #52525b; font-size: 0.88rem; font-weight: 600;">BCV:</span>
+                                    <input type="number" id="p-tasa-bcv" step="0.01" value="922" style="width: 92px; margin-bottom: 0; padding: 7px 9px;">
+                                    <button id="btn-guardar-tasas-personal" onclick="guardarTasasPersonal()" class="glass-pill-btn glass-pill-primary" style="padding: 8px 14px;">💾 Guardar</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- TARJETA EXCLUSIVA: MI DINERO DISPONIBLE -->
+                        <div class="card">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                                <div>
+                                    <div class="card-title" style="margin: 0; color: #0369a1;">💵 Mi Dinero Disponible (Bolsillo / Cuentas)</div>
+                                    <small style="color: #52525b; font-size: 0.78rem;">Dinero que ya tienes en mano o en cuentas (USDT, Efectivo, Bs, Banco).</small>
+                                </div>
+                                <strong style="color: #0369a1; font-size: 1.18rem;">$<span id="p-box-dinero">0.00</span> <small style="font-size: 0.72rem; color: #52525b;">BCV</small></strong>
+                            </div>
+
+                            <div id="p-lista-dinero"></div>
+
+                            <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
+                                <input type="text" id="p-dn-desc" placeholder="Ej: USDT Binance, Efectivo $, Bs Banco..." style="flex: 2; min-width: 140px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <input type="number" id="p-dn-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 80px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <select id="p-dn-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
+                                    <option value="USDT">USDT</option>
+                                    <option value="BCV">BCV</option>
                                 </select>
+                                <button onclick="agregarCuentaPersonal('MI_DINERO')" style="background: #0284c7; color: #fff; padding: 8px 14px; border-radius: 12px;">+</button>
                             </div>
-                            <div>
+                        </div>
+
+                        <div class="personal-split">
+                            <!-- COLUMNA ME DEBEN -->
+                            <div class="card">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                                    <div class="card-title" style="margin: 0; color: #047857;">📥 Me Deben (Por Cobrar)</div>
+                                    <strong style="color: #047857; font-size: 1.15rem;">$<span id="p-box-medeben">0.00</span> <small style="font-size: 0.72rem; color: #52525b;">BCV</small></strong>
+                                </div>
+
+                                <div id="p-lista-medeben"></div>
+
+                                <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
+                                    <input type="text" id="p-md-desc" placeholder="Ej: Leidy, Alfredo, Franyher..." style="flex: 2; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                    <input type="number" id="p-md-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 75px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                    <select id="p-md-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
+                                        <option value="BCV">BCV</option>
+                                        <option value="USDT">USDT</option>
+                                    </select>
+                                    <button onclick="agregarCuentaPersonal('ME_DEBEN')" style="background: #059669; color: #fff; padding: 8px 13px; border-radius: 12px;">+</button>
+                                </div>
+                            </div>
+
+                            <!-- COLUMNA DEBO -->
+                            <div class="card">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                                    <div class="card-title" style="margin: 0; color: #b91c1c;">📤 Debo (Por Pagar)</div>
+                                    <strong style="color: #b91c1c; font-size: 1.15rem;">$<span id="p-box-debo">0.00</span> <small style="font-size: 0.72rem; color: #52525b;">BCV</small></strong>
+                                </div>
+
+                                <div id="p-lista-debo"></div>
+
+                                <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
+                                    <input type="text" id="p-db-desc" placeholder="Ej: Bolsas, Cafetín, Jefferson..." style="flex: 2; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                    <input type="number" id="p-db-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 75px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                    <select id="p-db-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
+                                        <option value="BCV">BCV</option>
+                                        <option value="USDT">USDT</option>
+                                    </select>
+                                    <button onclick="agregarCuentaPersonal('DEBO')" style="background: #dc2626; color: #fff; padding: 8px 13px; border-radius: 12px;">+</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- 2. VENTAS Y GASTOS DIARIOS -->
+                    <section id="p-diario" class="p-panel" style="display: none;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                            <h3 id="p-diario-titulo" style="color: #27272a; margin: 0; font-size: 0.95rem; font-weight: 800;">RESUMEN DE HOY (BCV)</h3>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                <button onclick="cambiarPeriodoPersonal('hoy')" class="compact-toggle" id="btn-pper-hoy" style="background:#18181b; color:#fff; padding:6px 12px; font-size:0.84rem;">Hoy</button>
+                                <button onclick="cambiarPeriodoPersonal('semana')" class="compact-toggle" id="btn-pper-semana" style="padding:6px 12px; font-size:0.84rem;">Semana</button>
+                                <button onclick="cambiarPeriodoPersonal('mes')" class="compact-toggle" id="btn-pper-mes" style="padding:6px 12px; font-size:0.84rem;">Mes</button>
+                                <button onclick="cambiarPeriodoPersonal('todo')" class="compact-toggle" id="btn-pper-todo" style="padding:6px 12px; font-size:0.84rem;">Todo</button>
+                            </div>
+                        </div>
+
+                        <div class="glass-kpi-grid">
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top"><span class="glass-kpi-label">Vendido</span><span class="glass-kpi-icon">🛍️</span></div>
+                                <div class="glass-kpi-value" style="color: #0369a1;">$<span id="p-res-vendido">0.00</span></div>
+                            </div>
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top"><span class="glass-kpi-label">Ganancia Ventas</span><span class="glass-kpi-icon">📈</span></div>
+                                <div class="glass-kpi-value" style="color: #047857;">$<span id="p-res-ganancia">0.00</span></div>
+                            </div>
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top"><span class="glass-kpi-label">Gastos</span><span class="glass-kpi-icon">💸</span></div>
+                                <div class="glass-kpi-value" style="color: #b91c1c;">$<span id="p-res-gastos">0.00</span></div>
+                            </div>
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top"><span class="glass-kpi-label">Neto Período</span><span class="glass-kpi-icon">✨</span></div>
+                                <div id="p-res-neto-wrap" class="glass-kpi-value">$<span id="p-res-neto">0.00</span></div>
+                            </div>
+                        </div>
+
+                        <div class="personal-split">
+                            <!-- REGISTRAR VENTA PERSONAL -->
+                            <div class="card">
+                                <div class="card-title" style="color: #047857;">🛒 Registrar Venta Personal</div>
+                                <label>Descripción</label>
+                                <input type="text" id="p-v-desc" placeholder="Ej: Impresión 3D, Llavero, Servicio...">
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                                    <div>
+                                        <label>Costo ($)</label>
+                                        <input type="number" id="p-v-costo" step="0.01" value="0" oninput="actualizarPreviewGananciaPersonal()">
+                                    </div>
+                                    <div>
+                                        <label>Venta ($)</label>
+                                        <input type="number" id="p-v-venta" step="0.01" placeholder="0.00" oninput="actualizarPreviewGananciaPersonal()">
+                                    </div>
+                                </div>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                                    <div>
+                                        <label>Moneda</label>
+                                        <select id="p-v-moneda" onchange="actualizarPreviewGananciaPersonal()">
+                                            <option value="BCV">BCV ($)</option>
+                                            <option value="USDT">USDT ($)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label>Fecha</label>
+                                        <input type="date" id="p-v-fecha">
+                                    </div>
+                                </div>
+                                <div class="p-dark-inset" style="padding: 9px 12px; border-radius: 12px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem;">
+                                    <span>Ganancia calculada:</span>
+                                    <strong id="p-v-gan-preview" style="color: #047857;">$0.00 BCV</strong>
+                                </div>
+                                <button id="btn-guardar-venta-personal" onclick="registrarVentaPersonal()" class="btn-main" style="background: #059669; color: #fff; border-radius: 12px;">✅ Guardar Venta</button>
+                            </div>
+
+                            <!-- REGISTRAR GASTO PERSONAL -->
+                            <div class="card">
+                                <div class="card-title" style="color: #b91c1c;">💸 Registrar Gasto Personal</div>
+                                <label>Concepto</label>
+                                <input type="text" id="p-g-concepto" placeholder="Ej: Local, Filamento, Comida...">
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                                    <div>
+                                        <label>Monto ($)</label>
+                                        <input type="number" id="p-g-monto" step="0.01" placeholder="0.00">
+                                    </div>
+                                    <div>
+                                        <label>Moneda</label>
+                                        <select id="p-g-moneda">
+                                            <option value="BCV">BCV ($)</option>
+                                            <option value="USDT">USDT ($)</option>
+                                        </select>
+                                    </div>
+                                </div>
                                 <label>Fecha</label>
-                                <input type="date" id="p-v-fecha">
+                                <input type="date" id="p-g-fecha">
+                                <button id="btn-guardar-gasto-personal" onclick="registrarGastoPersonal()" class="btn-main" style="background: #dc2626; color: #fff; border-radius: 12px;">💾 Guardar Gasto</button>
                             </div>
                         </div>
-                        <div style="background: #0f172a; padding: 9px 12px; border-radius: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem;">
-                            <span style="color: #94a3b8;">Ganancia calculada:</span>
-                            <strong id="p-v-gan-preview" style="color: #4ade80;">$0.00 BCV</strong>
-                        </div>
-                        <button id="btn-guardar-venta-personal" onclick="registrarVentaPersonal()" class="btn-main" style="background: #4ade80;">✅ Guardar Venta</button>
-                    </div>
 
-                    <!-- REGISTRAR GASTO PERSONAL -->
-                    <div class="card" style="border-color: #f87171;">
-                        <div class="card-title" style="color: #f87171;">💸 Registrar Gasto Personal</div>
-                        <label>Concepto</label>
-                        <input type="text" id="p-g-concepto" placeholder="Ej: Local, Filamento, Comida...">
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <div>
-                                <label>Monto ($)</label>
-                                <input type="number" id="p-g-monto" step="0.01" placeholder="0.00">
+                        <div class="personal-split">
+                            <div class="card">
+                                <div class="card-title" style="color: #0369a1;">📋 Ventas del Período</div>
+                                <div id="p-lista-ventas"></div>
                             </div>
-                            <div>
-                                <label>Moneda</label>
-                                <select id="p-g-moneda">
-                                    <option value="BCV">BCV ($)</option>
-                                    <option value="USDT">USDT ($)</option>
-                                </select>
+                            <div class="card">
+                                <div class="card-title" style="color: #b91c1c;">📋 Gastos del Período</div>
+                                <div id="p-lista-gastos"></div>
                             </div>
                         </div>
-                        <label>Fecha</label>
-                        <input type="date" id="p-g-fecha">
-                        <button id="btn-guardar-gasto-personal" onclick="registrarGastoPersonal()" class="btn-main" style="background: #f87171; color: #fff;">💾 Guardar Gasto</button>
-                    </div>
-                </div>
+                    </section>
 
-                <div class="personal-split">
-                    <div class="card">
-                        <div class="card-title" style="color: #38bdf8;">📋 Ventas del Período</div>
-                        <div id="p-lista-ventas"></div>
-                    </div>
-                    <div class="card">
-                        <div class="card-title" style="color: #f87171;">📋 Gastos del Período</div>
-                        <div id="p-lista-gastos"></div>
-                    </div>
-                </div>
-            </section>
+                    <!-- 3. DIEZMOS (10% SEMANAL DE GANANCIAS) -->
+                    <section id="p-diezmos" class="p-panel" style="display: none;">
+                        <div class="card" style="text-align: center;">
+                            <small style="color: #52525b; font-weight: 700; letter-spacing: 0.4px;">🙏 DIEZMOS POR ENTREGAR (10% SEMANAL · BCV)</small>
+                            <h2 style="font-size: 2.6rem; color: #18181b; margin: 10px 0;">$<span id="p-saldo-diezmos">0.00</span></h2>
 
-            <!-- 3. DIEZMOS (10% SEMANAL DE GANANCIAS) -->
-            <section id="p-diezmos" class="p-panel" style="display: none;">
-                <div class="card" style="border-color: #facc15; text-align: center;">
-                    <small style="color: #94a3b8;">🙏 DIEZMOS POR ENTREGAR (10% SEMANAL · BCV)</small>
-                    <h2 style="font-size: 2.6rem; color: #facc15; margin: 10px 0;">$<span id="p-saldo-diezmos">0.00</span></h2>
+                            <div class="p-dark-inset" style="padding: 14px; border-radius: 14px; margin-bottom: 14px; font-size: 0.9rem; text-align: left;">
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+                                    <span>Ventas sin cerrar (BCV):</span>
+                                    <b style="color: #0369a1;">$<span id="p-dz-curso-ventas">0.00</span></b>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+                                    <span>Ganancia bruta de ventas:</span>
+                                    <b style="color: #047857;">$<span id="p-dz-curso-ganbruta">0.00</span></b>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+                                    <span>Gastos de la semana sin cerrar:</span>
+                                    <b style="color: #b91c1c;">-$<span id="p-dz-curso-gastos">0.00</span></b>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; border-top: 1px dashed rgba(24,24,27,0.18); padding-top: 7px; margin-bottom: 5px;">
+                                    <span>Ganancia neta base:</span>
+                                    <b>$<span id="p-dz-curso-neta">0.00</span></b>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; font-size: 0.98rem;">
+                                    <span style="color: #b45309 !important; font-weight: 800;">Diezmo 10% estimado:</span>
+                                    <b style="color: #b45309;">$<span id="p-dz-curso-10">0.00</span></b>
+                                </div>
+                            </div>
 
-                    <div style="background: #0f172a; padding: 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.88rem; color: #cbd5e1; text-align: left;">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                            <span>Ventas sin cerrar (BCV):</span>
-                            <b style="color: #38bdf8;">$<span id="p-dz-curso-ventas">0.00</span></b>
+                            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                                <button id="btn-cerrar-diezmos-personal" onclick="cerrarSemanaDiezmosPersonal()" class="glass-pill-btn glass-pill-primary" style="flex: 1; min-width: 180px; padding: 12px;">✅ Cerrar Semana (10% Diezmos)</button>
+                                <button onclick="abrirModalEntregaDiezmosPersonal()" class="glass-pill-btn" style="flex: 1; min-width: 180px; padding: 12px; background: #facc15; color: #18181b;">💸 Registrar Entrega Diezmos</button>
+                            </div>
                         </div>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                            <span>Ganancia bruta de ventas:</span>
-                            <b style="color: #4ade80;">$<span id="p-dz-curso-ganbruta">0.00</span></b>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-                            <span>Gastos de la semana sin cerrar:</span>
-                            <b style="color: #f87171;">-$<span id="p-dz-curso-gastos">0.00</span></b>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; border-top: 1px dashed #334155; padding-top: 6px; margin-bottom: 4px;">
-                            <span>Ganancia neta base:</span>
-                            <b style="color: #fff;">$<span id="p-dz-curso-neta">0.00</span></b>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; font-size: 0.96rem;">
-                            <span style="color: #facc15; font-weight: 700;">Diezmo 10% estimado:</span>
-                            <b style="color: #facc15;">$<span id="p-dz-curso-10">0.00</span></b>
-                        </div>
-                    </div>
 
-                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                        <button id="btn-cerrar-diezmos-personal" onclick="cerrarSemanaDiezmosPersonal()" style="flex: 1; min-width: 170px; background: #38bdf8; color: #0f172a; padding: 12px;">✅ Cerrar Semana (10% Diezmos)</button>
-                        <button onclick="abrirModalEntregaDiezmosPersonal()" style="flex: 1; min-width: 170px; background: #facc15; color: #0f172a; padding: 12px;">💸 Registrar Entrega Diezmos</button>
-                    </div>
-                </div>
+                        <div class="card">
+                            <div class="card-title">📅 Historial de Cierres Semanales (Diezmos)</div>
+                            <div id="p-lista-diezmos-cierres"></div>
+                        </div>
 
-                <div class="card">
-                    <div class="card-title" style="color: #38bdf8;">📅 Historial de Cierres Semanales (Diezmos)</div>
-                    <div id="p-lista-diezmos-cierres"></div>
-                </div>
+                        <div class="card">
+                            <div class="card-title" style="color: #b91c1c;">💸 Entregas de Diezmos Realizadas</div>
+                            <div id="p-lista-diezmos-pagos"></div>
+                        </div>
+                    </section>
 
-                <div class="card">
-                    <div class="card-title" style="color: #f87171;">💸 Entregas de Diezmos Realizadas</div>
-                    <div id="p-lista-diezmos-pagos"></div>
+                    <!-- 4. CAPTURAS / CIERRES HISTÓRICOS -->
+                    <section id="p-capturas" class="p-panel" style="display: none;">
+                        <div class="card">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                                <div class="card-title" style="margin: 0;">📚 Capturas Guardadas (Cierres Personales)</div>
+                                <button onclick="guardarCapturaPersonal()" class="glass-pill-btn glass-pill-primary">📸 Guardar Captura Ahora</button>
+                            </div>
+                            <p style="color: #52525b; font-size: 0.88rem; margin-bottom: 14px;">Cada captura guarda con fecha y hora exacta tu <b>Mi Dinero</b>, <b>Me Deben</b>, <b>Debo</b>, <b>Balance Neto (BCV)</b>, tasas y ventas/gastos del período.</p>
+                            <div id="p-lista-capturas"></div>
+                        </div>
+                    </section>
                 </div>
-            </section>
-
-            <!-- 4. CAPTURAS / CIERRES HISTÓRICOS -->
-            <section id="p-capturas" class="p-panel" style="display: none;">
-                <div class="card">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
-                        <div class="card-title" style="margin: 0; color: #d8b4fe;">📚 Capturas Guardadas (Cierres Personales)</div>
-                        <button onclick="guardarCapturaPersonal()" style="background: #facc15; color: #0f172a; padding: 9px 14px; font-size: 0.88rem;">📸 Guardar Captura Ahora</button>
-                    </div>
-                    <p style="color: #94a3b8; font-size: 0.88rem; margin-bottom: 14px;">Cada captura guarda con fecha y hora exacta tu cuadro de <b>Me Deben</b>, <b>Debo</b>, <b>Balance Neto (BCV)</b>, tasas y el resumen de ventas/gastos del período.</p>
-                    <div id="p-lista-capturas"></div>
-                </div>
-            </section>
+            </div>
         </div>
     </div>
 
@@ -1235,6 +1311,12 @@
     <div id="modal-p-edit-cuenta" class="modal-bg">
         <div class="modal-content">
             <h3 id="p-edit-titulo" style="color: #d8b4fe; margin-bottom: 12px;">Editar Registro Personal</h3>
+            <label>Sección</label>
+            <select id="p-edit-tipo">
+                <option value="MI_DINERO">💵 Mi Dinero Disponible (Bolsillo / Cuentas)</option>
+                <option value="ME_DEBEN">📥 Me Deben (Por Cobrar)</option>
+                <option value="DEBO">📤 Debo (Por Pagar)</option>
+            </select>
             <label>Descripción</label>
             <input type="text" id="p-edit-desc">
             <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px;">
@@ -1277,9 +1359,9 @@
         </div>
     </div>
 
-    <script src="app.js?v=25"></script>
+    <script src="app.js?v=26"></script>
     <script src="bolsas.js?v=12"></script>
-    <script src="personal.js?v=1"></script>
+    <script src="personal.js?v=4"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';

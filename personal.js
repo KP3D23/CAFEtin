@@ -89,6 +89,33 @@ function pSetBtnLoading(btnId, loading, texto) {
 /* =========================================================
    1. INICIALIZACION Y NAVEGACION
    ========================================================= */
+function actualizarSaludoPersonal() {
+    const ahora = new Date();
+    const h = ahora.getHours();
+    const saludo = h < 12 ? 'Buenos días' : (h < 19 ? 'Buenas tardes' : 'Buenas noches');
+    let nombre = 'Kawa';
+    try {
+        if (typeof currentUser === 'string' && currentUser.trim()) {
+            const base = currentUser.split('@')[0].trim();
+            if (base) nombre = base.charAt(0).toUpperCase() + base.slice(1);
+        }
+    } catch (_) {}
+
+    const elTit = document.getElementById('p-saludo-titulo');
+    if (elTit) elTit.innerText = saludo + ', ' + nombre;
+
+    const elFec = document.getElementById('p-saludo-fecha');
+    if (elFec) {
+        const fechaLarga = ahora.toLocaleDateString('es-VE', {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long'
+        });
+        const fechaCap = fechaLarga.charAt(0).toUpperCase() + fechaLarga.slice(1);
+        elFec.innerText = fechaCap + ' · Balance consolidado en BCV';
+    }
+}
+
 window.iniciarModuloPersonal = function () {
     const hoy = pHoyISO();
     const elVf = document.getElementById('p-v-fecha');
@@ -96,6 +123,7 @@ window.iniciarModuloPersonal = function () {
     if (elVf && !elVf.value) elVf.value = hoy;
     if (elGf && !elGf.value) elGf.value = hoy;
 
+    actualizarSaludoPersonal();
     mostrarPanelPersonal('p-balance');
     cargarTodoPersonal();
 };
@@ -107,12 +135,13 @@ window.mostrarPanelPersonal = function (panelId) {
     const target = document.getElementById(panelId);
     if (target) target.style.display = 'block';
 
-    document.querySelectorAll('#nav-personal .btn-sec').forEach(function (btn) {
+    document.querySelectorAll('#nav-personal .glass-nav-btn').forEach(function (btn) {
         btn.classList.remove('active');
     });
     const activeBtn = document.getElementById('btn-nav-' + panelId);
     if (activeBtn) activeBtn.classList.add('active');
 
+    if (panelId === 'p-balance') renderGraficosPersonal();
     if (panelId === 'p-diario') {
         actualizarPreviewGananciaPersonal();
         renderDiarioPersonal();
@@ -194,13 +223,67 @@ window.guardarTasasPersonal = async function () {
 };
 
 /* =========================================================
-   2. BALANCE PERSONAL: ME DEBEN Y DEBO (BCV / USDT)
+   2. BALANCE PERSONAL: MI DINERO, ME DEBEN Y DEBO (BCV / USDT)
    ========================================================= */
+let pSoportaTipoMiDinero = true;
+
+function pNormalizarCuenta(item) {
+    const rawDesc = String((item && item.descripcion) || '').trim();
+    const tieneTagDisp = /\s*\[DISPONIBLE\]$/i.test(rawDesc);
+    const descLimpia = rawDesc.replace(/\s*\[DISPONIBLE\]$/i, '').trim();
+    let tipoReal = (item && item.tipo) || 'ME_DEBEN';
+    if (tipoReal === 'ME_DEBEN' && tieneTagDisp) {
+        tipoReal = 'MI_DINERO';
+    }
+    return {
+        id: item.id,
+        tipo: tipoReal,
+        descripcion: descLimpia,
+        monto: pNum(item.monto),
+        moneda: item.moneda === 'USDT' ? 'USDT' : 'BCV',
+        orden: item.orden || 0
+    };
+}
+
+function pEsErrorCheckTipo(error) {
+    if (!error) return false;
+    const msg = String(error.message || '') + ' ' + String(error.details || '');
+    return error.code === '23514' || msg.toLowerCase().indexOf('personal_cuentas_tipo_check') !== -1;
+}
+
+async function pGuardarCuentaEnDb(accion, id, datos) {
+    const usaFallback = (datos.tipo === 'MI_DINERO' && !pSoportaTipoMiDinero);
+    const payload = {
+        tipo: usaFallback ? 'ME_DEBEN' : datos.tipo,
+        descripcion: usaFallback ? (datos.descripcion + ' [DISPONIBLE]') : datos.descripcion,
+        monto: datos.monto,
+        moneda: datos.moneda
+    };
+    if (datos.orden !== undefined) payload.orden = datos.orden;
+    if (accion === 'update') payload.updated_at = new Date().toISOString();
+
+    let res = (accion === 'insert')
+        ? await db.from('personal_cuentas').insert([payload])
+        : await db.from('personal_cuentas').update(payload).eq('id', id);
+
+    if (res.error && datos.tipo === 'MI_DINERO' && pEsErrorCheckTipo(res.error)) {
+        pSoportaTipoMiDinero = false;
+        const payloadFb = Object.assign({}, payload, {
+            tipo: 'ME_DEBEN',
+            descripcion: datos.descripcion + ' [DISPONIBLE]'
+        });
+        res = (accion === 'insert')
+            ? await db.from('personal_cuentas').insert([payloadFb])
+            : await db.from('personal_cuentas').update(payloadFb).eq('id', id);
+    }
+    return res;
+}
+
 async function cargarCuentasPersonal() {
     try {
         const res = await db.from('personal_cuentas').select('*').order('orden', { ascending: true }).order('id', { ascending: true });
         if (res.error) throw res.error;
-        pCuentas = res.data || [];
+        pCuentas = (res.data || []).map(pNormalizarCuenta);
         renderCuentasPersonal();
     } catch (e) {
         console.warn('Error cargando personal_cuentas:', e.message);
@@ -210,18 +293,22 @@ async function cargarCuentasPersonal() {
 }
 
 function renderCuentasPersonal() {
+    const contDN = document.getElementById('p-lista-dinero');
     const contMD = document.getElementById('p-lista-medeben');
     const contDB = document.getElementById('p-lista-debo');
     if (!contMD || !contDB) return;
+    if (contDN) contDN.innerHTML = '';
     contMD.innerHTML = '';
     contDB.innerHTML = '';
 
+    const miDinero = pCuentas.filter(function (c) { return c.tipo === 'MI_DINERO'; });
     const meDeben = pCuentas.filter(function (c) { return c.tipo === 'ME_DEBEN'; });
     const debo = pCuentas.filter(function (c) { return c.tipo === 'DEBO'; });
 
     const pintarLista = function (lista, cont, colorMonto, vacioTxt) {
+        if (!cont) return;
         if (lista.length === 0) {
-            cont.innerHTML = '<p style="color:#94a3b8; font-size:0.86rem; text-align:center; padding:10px;">' + vacioTxt + '</p>';
+            cont.innerHTML = '<p style="color:#71717a; font-size:0.86rem; text-align:center; padding:10px;">' + vacioTxt + '</p>';
             return;
         }
         lista.forEach(function (item) {
@@ -229,20 +316,20 @@ function renderCuentasPersonal() {
             const orig = pNum(item.monto);
             const enBcv = pConvertirABcv(orig, mon);
             const subUsdt = mon === 'USDT'
-                ? '<small style="display:block; color:#4ade80; font-size:0.75rem;">Original: $' + orig.toFixed(2) + ' USDT</small>'
+                ? '<small style="display:block; color:#047857; font-size:0.75rem; font-weight:600;">Original: $' + orig.toFixed(2) + ' USDT</small>'
                 : '';
 
             const row = document.createElement('div');
             row.className = 'side-ledger-row';
             row.innerHTML =
                 '<div style="flex:1; min-width:110px;">' +
-                    '<strong style="color:#fff;">' + pEsc(item.descripcion) + '</strong> ' + pBadgeMoneda(mon) +
+                    '<strong style="color:#18181b;">' + pEsc(item.descripcion) + '</strong> ' + pBadgeMoneda(mon) +
                     subUsdt +
                 '</div>' +
                 '<div style="display:flex; align-items:center; gap:6px; white-space:nowrap;">' +
                     '<b style="color:' + colorMonto + ';">$' + enBcv.toFixed(2) + '</b>' +
-                    '<button class="btn-p-edit" style="background:#334155; color:#fff; padding:5px 8px; font-size:0.8rem;">Edit</button>' +
-                    '<button class="btn-p-del" style="background:#ef4444; color:#fff; padding:5px 8px; font-size:0.8rem;">X</button>' +
+                    '<button class="btn-p-edit" style="background:rgba(24,24,27,0.08); color:#18181b; border:1px solid rgba(24,24,27,0.12); padding:5px 8px; font-size:0.78rem; border-radius:9px;">Edit</button>' +
+                    '<button class="btn-p-del" style="background:rgba(220,38,38,0.12); color:#b91c1c; border:1px solid rgba(220,38,38,0.22); padding:5px 8px; font-size:0.78rem; border-radius:9px;">X</button>' +
                 '</div>';
 
             row.querySelector('.btn-p-edit').onclick = function () {
@@ -255,21 +342,24 @@ function renderCuentasPersonal() {
         });
     };
 
-    pintarLista(meDeben, contMD, '#4ade80', 'Sin registros en Me Deben / Saldos.');
-    pintarLista(debo, contDB, '#f87171', 'Sin registros en Debo.');
+    pintarLista(miDinero, contDN, '#0369a1', 'Agrega aquí tu dinero en mano o cuentas (USDT, Efectivo, Bs).');
+    pintarLista(meDeben, contMD, '#047857', 'Sin cuentas por cobrar.');
+    pintarLista(debo, contDB, '#b91c1c', 'Sin cuentas por pagar.');
 }
 
 function recalcularBalancePersonal() {
+    let totDN = 0;
     let totMD = 0;
     let totDB = 0;
 
     pCuentas.forEach(function (c) {
         const bcv = pConvertirABcv(c.monto, c.moneda === 'USDT' ? 'USDT' : 'BCV');
-        if (c.tipo === 'ME_DEBEN') totMD = pRound2(totMD + bcv);
+        if (c.tipo === 'MI_DINERO') totDN = pRound2(totDN + bcv);
+        else if (c.tipo === 'ME_DEBEN') totMD = pRound2(totMD + bcv);
         else if (c.tipo === 'DEBO') totDB = pRound2(totDB + bcv);
     });
 
-    const neto = pRound2(totMD - totDB);
+    const neto = pRound2(totDN + totMD - totDB);
     const netoUsdt = pConvertirBcvAUsdt(neto);
 
     const setTxt = function (id, val) {
@@ -277,23 +367,296 @@ function recalcularBalancePersonal() {
         if (el) el.innerText = val;
     };
 
+    setTxt('p-tot-dinero', totDN.toFixed(2));
     setTxt('p-tot-medeben', totMD.toFixed(2));
     setTxt('p-tot-debo', totDB.toFixed(2));
     setTxt('p-tot-neto', neto.toFixed(2));
+    setTxt('p-box-dinero', totDN.toFixed(2));
     setTxt('p-box-medeben', totMD.toFixed(2));
     setTxt('p-box-debo', totDB.toFixed(2));
 
     const wrapNeto = document.getElementById('p-tot-neto-wrap');
-    if (wrapNeto) wrapNeto.style.color = neto >= 0 ? '#facc15' : '#f87171';
+    if (wrapNeto) wrapNeto.style.color = neto >= 0 ? '#042f2e' : '#b91c1c';
 
     const elNetoUsdt = document.getElementById('p-tot-neto-usdt');
     if (elNetoUsdt) elNetoUsdt.innerText = '≈ $' + netoUsdt.toFixed(2) + ' USDT';
 
-    return { totalMeDeben: totMD, totalDebo: totDB, balanceNeto: neto };
+    const res = { totalDinero: totDN, totalMeDeben: totMD, totalDebo: totDB, balanceNeto: neto };
+    renderGraficosPersonal(res);
+    return res;
+}
+
+/* =========================================================
+   2B. GRÁFICOS EN VIVO (SVG GLASSY DASHBOARD V2)
+   ========================================================= */
+function pSmoothSvgPath(pts) {
+    if (!pts || pts.length === 0) return '';
+    if (pts.length === 1) return 'M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1);
+    let d = 'M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1);
+    for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        const cx = ((p0.x + p1.x) / 2).toFixed(1);
+        d += ' C ' + cx + ' ' + p0.y.toFixed(1) + ', ' + cx + ' ' + p1.y.toFixed(1) + ', ' + p1.x.toFixed(1) + ' ' + p1.y.toFixed(1);
+    }
+    return d;
+}
+
+function renderGraficosPersonal(balOpt) {
+    let bal = balOpt;
+    if (!bal) {
+        let totDN = 0, totMD = 0, totDB = 0;
+        pCuentas.forEach(function (c) {
+            const bcv = pConvertirABcv(c.monto, c.moneda === 'USDT' ? 'USDT' : 'BCV');
+            if (c.tipo === 'MI_DINERO') totDN = pRound2(totDN + bcv);
+            else if (c.tipo === 'ME_DEBEN') totMD = pRound2(totMD + bcv);
+            else if (c.tipo === 'DEBO') totDB = pRound2(totDB + bcv);
+        });
+        bal = { totalDinero: totDN, totalMeDeben: totMD, totalDebo: totDB, balanceNeto: pRound2(totDN + totMD - totDB) };
+    }
+
+    renderGraficoEvolucionPersonal(bal);
+    renderGraficoDonutPersonal(bal);
+}
+
+function renderGraficoEvolucionPersonal(bal) {
+    const cont = document.getElementById('p-chart-evolucion');
+    if (!cont) return;
+
+    // 1) Si hay 2 o más capturas históricas, mostrar evolución del Balance Neto
+    if (pCapturas.length >= 2) {
+        const serie = pCapturas.slice(0, 10).reverse().map(function (c) {
+            const d = new Date(c.fecha);
+            const lbl = d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
+            return { label: lbl, val: pNum(c.balance_neto) };
+        });
+
+        const W = 420, H = 175, padL = 44, padR = 16, padT = 18, padB = 30;
+        const innerW = W - padL - padR;
+        const innerH = H - padT - padB;
+        const vals = serie.map(function (s) { return s.val; });
+        let minV = Math.min.apply(null, vals);
+        let maxV = Math.max.apply(null, vals);
+        if (maxV === minV) { maxV += 10; minV = Math.max(0, minV - 10); }
+        const span = maxV - minV;
+
+        const pts = serie.map(function (s, i) {
+            const x = padL + (serie.length === 1 ? innerW / 2 : (i / (serie.length - 1)) * innerW);
+            const y = padT + innerH - ((s.val - minV) / span) * innerH;
+            return { x: x, y: y, label: s.label, val: s.val };
+        });
+
+        const linePath = pSmoothSvgPath(pts);
+        const areaPath = linePath + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (padT + innerH) + ' L ' + pts[0].x.toFixed(1) + ' ' + (padT + innerH) + ' Z';
+
+        const gridLines = [0, 0.5, 1].map(function (f) {
+            const y = padT + innerH * (1 - f);
+            const v = minV + span * f;
+            return '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="rgba(24,24,27,0.08)" stroke-dasharray="3 3" />' +
+                   '<text x="' + (padL - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" fill="#71717a" font-size="9.5" font-weight="600">$' + v.toFixed(0) + '</text>';
+        }).join('');
+
+        const dots = pts.map(function (p) {
+            return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.6" fill="#059669" stroke="#ffffff" stroke-width="1.8">' +
+                   '<title>' + p.label + ': $' + p.val.toFixed(2) + ' BCV</title></circle>';
+        }).join('');
+
+        const xLabels = pts.map(function (p, i) {
+            if (pts.length > 6 && i % 2 === 1 && i !== pts.length - 1) return '';
+            return '<text x="' + p.x.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="#71717a" font-size="9.5" font-weight="600">' + p.label + '</text>';
+        }).join('');
+
+        cont.innerHTML =
+            '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%; height:175px; display:block; overflow:visible;">' +
+                '<defs>' +
+                    '<linearGradient id="pGradEvo" x1="0" y1="0" x2="0" y2="1">' +
+                        '<stop offset="0%" stop-color="#059669" stop-opacity="0.32" />' +
+                        '<stop offset="100%" stop-color="#059669" stop-opacity="0.02" />' +
+                    '</linearGradient>' +
+                '</defs>' +
+                gridLines +
+                '<path d="' + areaPath + '" fill="url(#pGradEvo)" />' +
+                '<path d="' + linePath + '" fill="none" stroke="#059669" stroke-width="2.6" stroke-linecap="round" />' +
+                dots +
+                xLabels +
+            '</svg>' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; color:#71717a; margin-top:2px;">' +
+                '<span>Últimas ' + serie.length + ' capturas (Balance Neto BCV)</span>' +
+                '<span style="color:#047857; font-weight:700;">Actual: $' + bal.balanceNeto.toFixed(2) + '</span>' +
+            '</div>';
+        return;
+    }
+
+    // 2) Si hay ventas o gastos diarios, mostrar últimos 7 días (Ventas vs Gastos BCV)
+    if (pVentas.length > 0 || pGastos.length > 0) {
+        const hoy = new Date();
+        const dias = [];
+        for (let offset = 6; offset >= 0; offset--) {
+            const d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - offset);
+            const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            dias.push({
+                iso: iso,
+                label: d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' }),
+                ventas: 0,
+                gastos: 0
+            });
+        }
+        const mapDias = {};
+        dias.forEach(function (d) { mapDias[d.iso] = d; });
+
+        pVentas.forEach(function (v) {
+            const dt = new Date(v.fecha);
+            const iso = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+            if (mapDias[iso]) {
+                mapDias[iso].ventas = pRound2(mapDias[iso].ventas + pConvertirABcv(v.venta, v.moneda === 'USDT' ? 'USDT' : 'BCV'));
+            }
+        });
+        pGastos.forEach(function (g) {
+            const dt = new Date(g.fecha);
+            const iso = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+            if (mapDias[iso]) {
+                mapDias[iso].gastos = pRound2(mapDias[iso].gastos + pConvertirABcv(g.monto, g.moneda === 'USDT' ? 'USDT' : 'BCV'));
+            }
+        });
+
+        const W = 420, H = 165, padL = 42, padR = 14, padT = 16, padB = 28;
+        const innerW = W - padL - padR;
+        const innerH = H - padT - padB;
+        let maxV = 10;
+        dias.forEach(function (d) { maxV = Math.max(maxV, d.ventas, d.gastos); });
+
+        const ptsV = dias.map(function (d, i) {
+            return { x: padL + (i / 6) * innerW, y: padT + innerH - (d.ventas / maxV) * innerH, val: d.ventas, label: d.label };
+        });
+        const ptsG = dias.map(function (d, i) {
+            return { x: padL + (i / 6) * innerW, y: padT + innerH - (d.gastos / maxV) * innerH, val: d.gastos, label: d.label };
+        });
+
+        const pathV = pSmoothSvgPath(ptsV);
+        const areaV = pathV + ' L ' + ptsV[6].x.toFixed(1) + ' ' + (padT + innerH) + ' L ' + ptsV[0].x.toFixed(1) + ' ' + (padT + innerH) + ' Z';
+        const pathG = pSmoothSvgPath(ptsG);
+
+        const gridLines = [0, 0.5, 1].map(function (f) {
+            const y = padT + innerH * (1 - f);
+            const v = maxV * f;
+            return '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="rgba(24,24,27,0.08)" stroke-dasharray="3 3" />' +
+                   '<text x="' + (padL - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" fill="#71717a" font-size="9.5" font-weight="600">$' + v.toFixed(0) + '</text>';
+        }).join('');
+
+        const xLabels = dias.map(function (d, i) {
+            const x = padL + (i / 6) * innerW;
+            return '<text x="' + x.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="#71717a" font-size="9.5" font-weight="600">' + d.label + '</text>';
+        }).join('');
+
+        cont.innerHTML =
+            '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%; height:165px; display:block; overflow:visible;">' +
+                '<defs>' +
+                    '<linearGradient id="pGradVta" x1="0" y1="0" x2="0" y2="1">' +
+                        '<stop offset="0%" stop-color="#0284c7" stop-opacity="0.28" />' +
+                        '<stop offset="100%" stop-color="#0284c7" stop-opacity="0.02" />' +
+                    '</linearGradient>' +
+                '</defs>' +
+                gridLines +
+                '<path d="' + areaV + '" fill="url(#pGradVta)" />' +
+                '<path d="' + pathV + '" fill="none" stroke="#0284c7" stroke-width="2.4" stroke-linecap="round" />' +
+                '<path d="' + pathG + '" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round" />' +
+                xLabels +
+            '</svg>' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; color:#71717a; margin-top:4px;">' +
+                '<span>Últimos 7 días (BCV)</span>' +
+                '<span style="display:flex; gap:10px; font-weight:700;">' +
+                    '<span style="color:#0369a1;">● Ventas</span>' +
+                    '<span style="color:#b91c1c;">● Gastos</span>' +
+                '</span>' +
+            '</div>';
+        return;
+    }
+
+    // 3) Resumen visual inmediato de barras suaves cuando aún no hay capturas ni ventas
+    const barras = [
+        { lbl: 'Mi Dinero', val: bal.totalDinero, color: '#0284c7' },
+        { lbl: 'Me Deben', val: bal.totalMeDeben, color: '#0d9488' },
+        { lbl: 'Debo', val: bal.totalDebo, color: '#e11d48' },
+        { lbl: 'Neto', val: Math.max(0, bal.balanceNeto), color: '#042f2e' }
+    ];
+    const maxB = Math.max(10, bal.totalDinero, bal.totalMeDeben, bal.totalDebo, Math.abs(bal.balanceNeto));
+    const W = 420, H = 160, padB = 26, padT = 22, innerH = H - padB - padT;
+    const colW = W / barras.length;
+
+    const barsSvg = barras.map(function (b, idx) {
+        const bh = Math.max(6, (b.val / maxB) * innerH);
+        const bw = 42;
+        const x = idx * colW + (colW - bw) / 2;
+        const y = padT + innerH - bh;
+        return '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw + '" height="' + bh.toFixed(1) + '" rx="10" fill="' + b.color + '" fill-opacity="0.82" />' +
+               '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 6).toFixed(1) + '" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">$' + b.val.toFixed(0) + '</text>' +
+               '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="#71717a" font-size="10" font-weight="600">' + b.lbl + '</text>';
+    }).join('');
+
+    cont.innerHTML =
+        '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%; height:160px; display:block;">' +
+            '<line x1="16" y1="' + (padT + innerH) + '" x2="' + (W - 16) + '" y2="' + (padT + innerH) + '" stroke="rgba(24,24,27,0.1)" />' +
+            barsSvg +
+        '</svg>' +
+        '<div style="font-size:0.74rem; color:#71717a; text-align:center; margin-top:2px;">Guarda 2 capturas o registra ventas diarias para ver tu línea histórica.</div>';
+}
+
+function renderGraficoDonutPersonal(bal) {
+    const cont = document.getElementById('p-chart-donut');
+    if (!cont) return;
+
+    const items = [
+        { label: 'Mi Dinero', val: Math.max(0, bal.totalDinero), color: '#0284c7' },
+        { label: 'Me Deben', val: Math.max(0, bal.totalMeDeben), color: '#0d9488' },
+        { label: 'Debo', val: Math.max(0, bal.totalDebo), color: '#e11d48' }
+    ];
+    const suma = items.reduce(function (s, it) { return s + it.val; }, 0);
+    const r = 52;
+    const circ = 2 * Math.PI * r;
+
+    let segsSvg = '';
+    if (suma > 0) {
+        let offset = 0;
+        items.forEach(function (it) {
+            if (it.val <= 0) return;
+            const frac = it.val / suma;
+            const len = frac * circ;
+            segsSvg +=
+                '<circle cx="75" cy="75" r="' + r + '" fill="none" stroke="' + it.color + '" stroke-width="18" ' +
+                'stroke-dasharray="' + len.toFixed(2) + ' ' + (circ - len).toFixed(2) + '" ' +
+                'stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 75 75)" />';
+            offset += len;
+        });
+    } else {
+        segsSvg = '<circle cx="75" cy="75" r="' + r + '" fill="none" stroke="rgba(24,24,27,0.10)" stroke-width="18" />';
+    }
+
+    const legendHtml = items.map(function (it) {
+        const pct = suma > 0 ? Math.round((it.val / suma) * 100) : 0;
+        return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.82rem; padding:4px 0; border-bottom:1px solid rgba(24,24,27,0.06);">' +
+            '<span style="display:flex; align-items:center; gap:6px; color:#27272a; font-weight:600;">' +
+                '<span style="width:9px; height:9px; border-radius:50%; background:' + it.color + '; display:inline-block;"></span>' +
+                it.label +
+            '</span>' +
+            '<span style="font-weight:700; color:#18181b;">$' + it.val.toFixed(0) + ' <small style="color:#71717a; font-weight:600;">(' + pct + '%)</small></span>' +
+        '</div>';
+    }).join('');
+
+    const netoColor = bal.balanceNeto >= 0 ? '#18181b' : '#b91c1c';
+    cont.innerHTML =
+        '<div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; justify-content:center;">' +
+            '<svg viewBox="0 0 150 150" style="width:144px; height:144px; flex-shrink:0;">' +
+                '<circle cx="75" cy="75" r="' + r + '" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="18" />' +
+                segsSvg +
+                '<text x="75" y="70" text-anchor="middle" fill="#71717a" font-size="9.5" font-weight="700">NETO BCV</text>' +
+                '<text x="75" y="88" text-anchor="middle" fill="' + netoColor + '" font-size="14" font-weight="800">$' + bal.balanceNeto.toFixed(0) + '</text>' +
+            '</svg>' +
+            '<div style="flex:1; min-width:130px;">' + legendHtml + '</div>' +
+        '</div>';
 }
 
 window.agregarCuentaPersonal = async function (tipo) {
-    const pref = (tipo === 'ME_DEBEN') ? 'p-md' : 'p-db';
+    const pref = (tipo === 'MI_DINERO') ? 'p-dn' : ((tipo === 'ME_DEBEN') ? 'p-md' : 'p-db');
     const desc = document.getElementById(pref + '-desc').value.trim();
     const montoRaw = document.getElementById(pref + '-monto').value;
     const monto = pNum(montoRaw);
@@ -308,13 +671,13 @@ window.agregarCuentaPersonal = async function (tipo) {
         .reduce(function (m, c) { return Math.max(m, parseInt(c.orden, 10) || 0); }, 0);
 
     try {
-        const res = await db.from('personal_cuentas').insert([{
+        const res = await pGuardarCuentaEnDb('insert', null, {
             tipo: tipo,
             descripcion: desc,
             monto: monto,
             moneda: moneda,
             orden: maxOrden + 1
-        }]);
+        });
         if (res.error) throw res.error;
 
         document.getElementById(pref + '-desc').value = '';
@@ -329,8 +692,14 @@ window.agregarCuentaPersonal = async function (tipo) {
 function abrirModalEditarCuentaPersonal(item) {
     pEditCuentaId = item.id;
     pEditCuentaTipo = item.tipo;
-    document.getElementById('p-edit-titulo').innerText =
-        item.tipo === 'ME_DEBEN' ? '📥 Editar (Me Deben / Saldo)' : '📤 Editar (Debo)';
+    const titulos = {
+        MI_DINERO: '💵 Editar Mi Dinero Disponible',
+        ME_DEBEN: '📥 Editar (Me Deben)',
+        DEBO: '📤 Editar (Debo)'
+    };
+    document.getElementById('p-edit-titulo').innerText = titulos[item.tipo] || 'Editar Registro Personal';
+    const selTipo = document.getElementById('p-edit-tipo');
+    if (selTipo) selTipo.value = item.tipo;
     document.getElementById('p-edit-desc').value = item.descripcion || '';
     document.getElementById('p-edit-monto').value = pNum(item.monto).toFixed(2);
     document.getElementById('p-edit-moneda').value = item.moneda === 'USDT' ? 'USDT' : 'BCV';
@@ -338,6 +707,7 @@ function abrirModalEditarCuentaPersonal(item) {
 }
 
 window.guardarEdicionCuentaPersonal = async function () {
+    const tipoNuevo = document.getElementById('p-edit-tipo') ? document.getElementById('p-edit-tipo').value : pEditCuentaTipo;
     const desc = document.getElementById('p-edit-desc').value.trim();
     const monto = Math.max(0, pNum(document.getElementById('p-edit-monto').value));
     const moneda = document.getElementById('p-edit-moneda').value;
@@ -345,12 +715,12 @@ window.guardarEdicionCuentaPersonal = async function () {
 
     pSetBtnLoading('btn-p-guardar-edit', true, 'Guardando...');
     try {
-        const res = await db.from('personal_cuentas').update({
+        const res = await pGuardarCuentaEnDb('update', pEditCuentaId, {
+            tipo: tipoNuevo,
             descripcion: desc,
             monto: monto,
-            moneda: moneda,
-            updated_at: new Date().toISOString()
-        }).eq('id', pEditCuentaId);
+            moneda: moneda
+        });
         if (res.error) throw res.error;
 
         cerrarModal('modal-p-edit-cuenta');
@@ -382,8 +752,15 @@ window.copiarBalancePersonalWhatsApp = async function () {
         '*💼 BALANCE PERSONAL (' + fecha + ')*',
         'Tasas: USDT ' + pTasaUsdt + ' | BCV ' + pTasaBcv,
         '',
-        '📥 *ME DEBEN / SALDOS:* $' + bal.totalMeDeben.toFixed(2) + ' BCV'
+        '💵 *MI DINERO DISPONIBLE:* $' + bal.totalDinero.toFixed(2) + ' BCV'
     ];
+    pCuentas.filter(function (c) { return c.tipo === 'MI_DINERO'; }).forEach(function (c) {
+        const bcv = pConvertirABcv(c.monto, c.moneda);
+        const extra = c.moneda === 'USDT' ? (' ($' + pNum(c.monto).toFixed(2) + ' USDT)') : '';
+        lineas.push('  • ' + c.descripcion + ': $' + bcv.toFixed(2) + ' BCV' + extra);
+    });
+    lineas.push('');
+    lineas.push('📥 *ME DEBEN (Por Cobrar):* $' + bal.totalMeDeben.toFixed(2) + ' BCV');
     pCuentas.filter(function (c) { return c.tipo === 'ME_DEBEN'; }).forEach(function (c) {
         const bcv = pConvertirABcv(c.monto, c.moneda);
         const extra = c.moneda === 'USDT' ? (' ($' + pNum(c.monto).toFixed(2) + ' USDT)') : '';
@@ -451,7 +828,7 @@ window.actualizarPreviewGananciaPersonal = function () {
     const el = document.getElementById('p-v-gan-preview');
     if (!el) return;
 
-    el.style.color = gan >= 0 ? '#4ade80' : '#f87171';
+    el.style.color = gan >= 0 ? '#047857' : '#b91c1c';
     if (mon === 'USDT') {
         el.innerText = '$' + gan.toFixed(2) + ' USDT (≈ $' + ganBcv.toFixed(2) + ' BCV)';
     } else {
@@ -495,6 +872,7 @@ window.registrarVentaPersonal = async function () {
         await cargarVentasPersonal();
         renderDiarioPersonal();
         renderDiezmosPersonal();
+        renderGraficosPersonal();
     } catch (e) {
         alert('Error guardando venta personal: ' + e.message);
     } finally {
@@ -532,6 +910,7 @@ window.registrarGastoPersonal = async function () {
         await cargarGastosPersonal();
         renderDiarioPersonal();
         renderDiezmosPersonal();
+        renderGraficosPersonal();
     } catch (e) {
         alert('Error guardando gasto personal: ' + e.message);
     } finally {
@@ -544,8 +923,8 @@ window.cambiarPeriodoPersonal = function (periodo) {
     ['hoy', 'semana', 'mes', 'todo'].forEach(function (p) {
         const btn = document.getElementById('btn-pper-' + p);
         if (btn) {
-            btn.style.background = (p === periodo) ? '#38bdf8' : '#334155';
-            btn.style.color = (p === periodo) ? '#0f172a' : '#f8fafc';
+            btn.style.background = (p === periodo) ? '#042f2e' : 'rgba(255, 255, 255, 0.68)';
+            btn.style.color = (p === periodo) ? '#f0fdfa' : '#042f2e';
         }
     });
     renderDiarioPersonal();
@@ -606,13 +985,13 @@ function renderDiarioPersonal() {
     setTxt('p-res-neto', neto.toFixed(2));
 
     const netoWrap = document.getElementById('p-res-neto-wrap');
-    if (netoWrap) netoWrap.style.color = neto >= 0 ? '#facc15' : '#f87171';
+    if (netoWrap) netoWrap.style.color = neto >= 0 ? '#18181b' : '#b91c1c';
 
     const contV = document.getElementById('p-lista-ventas');
     if (contV) {
         contV.innerHTML = '';
         if (ventasFil.length === 0) {
-            contV.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:12px;">Sin ventas en este período.</p>';
+            contV.innerHTML = '<p style="color:#71717a; text-align:center; padding:12px;">Sin ventas en este período.</p>';
         } else {
             ventasFil.slice(0, 80).forEach(function (v) {
                 const mon = v.moneda === 'USDT' ? 'USDT' : 'BCV';
@@ -620,21 +999,21 @@ function renderDiarioPersonal() {
                 const gan = pNum(v.ganancia);
                 const div = document.createElement('div');
                 div.className = 'historial-item';
-                div.style.borderLeftColor = '#4ade80';
+                div.style.borderLeftColor = '#059669';
                 div.innerHTML =
                     '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
                         '<div>' +
-                            '<small style="color:#38bdf8; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeMoneda(mon) +
+                            '<small style="color:#0369a1; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeMoneda(mon) +
                             (v.cerrado ? ' <span class="badge-moneda badge-pagada">CERRADO</span>' : '') + '<br>' +
-                            '<strong style="color:#fff;">' + pEsc(v.descripcion) + '</strong>' +
-                            '<small style="display:block; color:#94a3b8;">Venta: $' + pNum(v.venta).toFixed(2) + ' | Costo: $' + pNum(v.costo).toFixed(2) + '</small>' +
+                            '<strong style="color:#18181b;">' + pEsc(v.descripcion) + '</strong>' +
+                            '<small style="display:block; color:#52525b;">Venta: $' + pNum(v.venta).toFixed(2) + ' | Costo: $' + pNum(v.costo).toFixed(2) + '</small>' +
                         '</div>' +
                         '<div style="display:flex; align-items:center; gap:8px;">' +
                             '<div style="text-align:right;">' +
-                                '<small style="color:#94a3b8; display:block; font-size:0.72rem;">Ganancia</small>' +
-                                '<strong style="color:' + (gan >= 0 ? '#4ade80' : '#f87171') + ';">$' + gan.toFixed(2) + '</strong>' +
+                                '<small style="color:#71717a; display:block; font-size:0.72rem;">Ganancia</small>' +
+                                '<strong style="color:' + (gan >= 0 ? '#047857' : '#b91c1c') + ';">$' + gan.toFixed(2) + '</strong>' +
                             '</div>' +
-                            '<button class="btn-del-pv" style="background:#7f1d1d; color:#fecaca; padding:5px 8px; font-size:0.78rem; border:1px solid #ef4444;">X</button>' +
+                            '<button class="btn-del-pv" style="background:rgba(220,38,38,0.12); color:#b91c1c; padding:5px 8px; font-size:0.78rem; border:1px solid rgba(220,38,38,0.22); border-radius:9px;">X</button>' +
                         '</div>' +
                     '</div>';
                 div.querySelector('.btn-del-pv').onclick = function () { eliminarVentaPersonal(v.id, v.descripcion); };
@@ -647,24 +1026,24 @@ function renderDiarioPersonal() {
     if (contG) {
         contG.innerHTML = '';
         if (gastosFil.length === 0) {
-            contG.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:12px;">Sin gastos en este período.</p>';
+            contG.innerHTML = '<p style="color:#71717a; text-align:center; padding:12px;">Sin gastos en este período.</p>';
         } else {
             gastosFil.slice(0, 80).forEach(function (g) {
                 const mon = g.moneda === 'USDT' ? 'USDT' : 'BCV';
                 const fechaStr = new Date(g.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
                 const div = document.createElement('div');
                 div.className = 'historial-item';
-                div.style.borderLeftColor = '#f87171';
+                div.style.borderLeftColor = '#dc2626';
                 div.innerHTML =
                     '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
                         '<div>' +
-                            '<small style="color:#38bdf8; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeMoneda(mon) +
+                            '<small style="color:#0369a1; font-weight:bold;">' + fechaStr + '</small> ' + pBadgeMoneda(mon) +
                             (g.cerrado ? ' <span class="badge-moneda badge-pagada">CERRADO</span>' : '') + '<br>' +
-                            '<strong style="color:#fff;">' + pEsc(g.concepto) + '</strong>' +
+                            '<strong style="color:#18181b;">' + pEsc(g.concepto) + '</strong>' +
                         '</div>' +
                         '<div style="display:flex; align-items:center; gap:8px;">' +
-                            '<strong style="color:#f87171;">-$' + pNum(g.monto).toFixed(2) + '</strong>' +
-                            '<button class="btn-del-pg" style="background:#7f1d1d; color:#fecaca; padding:5px 8px; font-size:0.78rem; border:1px solid #ef4444;">X</button>' +
+                            '<strong style="color:#b91c1c;">-$' + pNum(g.monto).toFixed(2) + '</strong>' +
+                            '<button class="btn-del-pg" style="background:rgba(220,38,38,0.12); color:#b91c1c; padding:5px 8px; font-size:0.78rem; border:1px solid rgba(220,38,38,0.22); border-radius:9px;">X</button>' +
                         '</div>' +
                     '</div>';
                 div.querySelector('.btn-del-pg').onclick = function () { eliminarGastoPersonal(g.id, g.concepto); };
@@ -682,6 +1061,7 @@ async function eliminarVentaPersonal(id, desc) {
         await cargarVentasPersonal();
         renderDiarioPersonal();
         renderDiezmosPersonal();
+        renderGraficosPersonal();
     } catch (e) {
         alert('Error eliminando venta: ' + e.message);
     }
@@ -695,6 +1075,7 @@ async function eliminarGastoPersonal(id, concepto) {
         await cargarGastosPersonal();
         renderDiarioPersonal();
         renderDiezmosPersonal();
+        renderGraficosPersonal();
     } catch (e) {
         alert('Error eliminando gasto: ' + e.message);
     }
@@ -762,17 +1143,17 @@ function renderDiezmosPersonal() {
     if (contC) {
         contC.innerHTML = '';
         if (pDiezmosCierres.length === 0) {
-            contC.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:12px;">Sin cierres semanales de diezmos aún.</p>';
+            contC.innerHTML = '<p style="color:#71717a; text-align:center; padding:12px;">Sin cierres semanales de diezmos aún.</p>';
         } else {
             pDiezmosCierres.forEach(function (c) {
                 const fechaStr = new Date(c.fecha).toLocaleDateString('es-VE');
                 contC.innerHTML +=
-                    '<div class="historial-item" style="border-left-color:#38bdf8;">' +
-                        '<b>' + fechaStr + '</b>' +
-                        '<div style="margin-top:4px; font-size:0.9rem; display:flex; gap:10px; flex-wrap:wrap;">' +
-                            '<span>Ventas: <b style="color:#38bdf8;">$' + pNum(c.ventas_total).toFixed(2) + '</b></span>' +
-                            '<span>| Gan. Neta: <b style="color:#4ade80;">$' + pNum(c.ganancia_neta).toFixed(2) + '</b></span>' +
-                            '<span>| <b>Diezmos (10%): <span style="color:#facc15;">$' + pNum(c.monto_diezmo).toFixed(2) + '</span></b></span>' +
+                    '<div class="historial-item" style="border-left-color:#0284c7;">' +
+                        '<b style="color:#18181b;">' + fechaStr + '</b>' +
+                        '<div style="margin-top:4px; font-size:0.9rem; display:flex; gap:10px; flex-wrap:wrap; color:#3f3f46;">' +
+                            '<span>Ventas: <b style="color:#0369a1;">$' + pNum(c.ventas_total).toFixed(2) + '</b></span>' +
+                            '<span>| Gan. Neta: <b style="color:#047857;">$' + pNum(c.ganancia_neta).toFixed(2) + '</b></span>' +
+                            '<span>| <b>Diezmos (10%): <span style="color:#b45309;">$' + pNum(c.monto_diezmo).toFixed(2) + '</span></b></span>' +
                         '</div>' +
                     '</div>';
             });
@@ -783,17 +1164,17 @@ function renderDiezmosPersonal() {
     if (contP) {
         contP.innerHTML = '';
         if (pDiezmosPagos.length === 0) {
-            contP.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:12px;">Sin entregas de diezmos registradas.</p>';
+            contP.innerHTML = '<p style="color:#71717a; text-align:center; padding:12px;">Sin entregas de diezmos registradas.</p>';
         } else {
             pDiezmosPagos.forEach(function (p) {
                 const fechaStr = new Date(p.fecha).toLocaleString('es-VE');
                 contP.innerHTML +=
-                    '<div class="historial-item" style="border-left-color:#f87171; display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
+                    '<div class="historial-item" style="border-left-color:#dc2626; display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
                         '<div>' +
-                            '<small style="color:#94a3b8;">' + fechaStr + '</small><br>' +
-                            '<strong style="color:#fff;">' + pEsc(p.nota || 'Entrega de Diezmos') + '</strong>' +
+                            '<small style="color:#71717a;">' + fechaStr + '</small><br>' +
+                            '<strong style="color:#18181b;">' + pEsc(p.nota || 'Entrega de Diezmos') + '</strong>' +
                         '</div>' +
-                        '<b style="color:#f87171; font-size:1.05rem;">-$' + pNum(p.monto).toFixed(2) + '</b>' +
+                        '<b style="color:#b91c1c; font-size:1.05rem;">-$' + pNum(p.monto).toFixed(2) + '</b>' +
                     '</div>';
             });
         }
@@ -916,7 +1297,7 @@ async function cargarCapturasPersonal() {
 
 window.guardarCapturaPersonal = async function () {
     const bal = recalcularBalancePersonal();
-    if (!confirm('¿Guardar captura con la fecha de hoy?\n\nMe Deben: $' + bal.totalMeDeben.toFixed(2) + ' BCV\nDebo: $' + bal.totalDebo.toFixed(2) + ' BCV\nBalance Neto: $' + bal.balanceNeto.toFixed(2) + ' BCV')) {
+    if (!confirm('¿Guardar captura con la fecha de hoy?\n\nMi Dinero: $' + bal.totalDinero.toFixed(2) + ' BCV\nMe Deben: $' + bal.totalMeDeben.toFixed(2) + ' BCV\nDebo: $' + bal.totalDebo.toFixed(2) + ' BCV\nBalance Neto: $' + bal.balanceNeto.toFixed(2) + ' BCV')) {
         return;
     }
 
@@ -945,18 +1326,22 @@ window.guardarCapturaPersonal = async function () {
         });
 
         const detalle = {
+            mi_dinero: pCuentas.filter(function (c) { return c.tipo === 'MI_DINERO'; }).map(function (c) {
+                return { descripcion: c.descripcion, monto: pNum(c.monto), moneda: c.moneda, bcv: pConvertirABcv(c.monto, c.moneda) };
+            }),
             me_deben: pCuentas.filter(function (c) { return c.tipo === 'ME_DEBEN'; }).map(function (c) {
                 return { descripcion: c.descripcion, monto: pNum(c.monto), moneda: c.moneda, bcv: pConvertirABcv(c.monto, c.moneda) };
             }),
             debo: pCuentas.filter(function (c) { return c.tipo === 'DEBO'; }).map(function (c) {
                 return { descripcion: c.descripcion, monto: pNum(c.monto), moneda: c.moneda, bcv: pConvertirABcv(c.monto, c.moneda) };
-            })
+            }),
+            total_dinero: bal.totalDinero
         };
 
         const res = await db.from('personal_cierres').insert([{
             tasa_usdt: pTasaUsdt,
             tasa_bcv: pTasaBcv,
-            total_me_deben: bal.totalMeDeben,
+            total_me_deben: pRound2(bal.totalDinero + bal.totalMeDeben),
             total_debo: bal.totalDebo,
             balance_neto: bal.balanceNeto,
             variacion_balance: variacion,
@@ -970,6 +1355,7 @@ window.guardarCapturaPersonal = async function () {
         alert('📸 Captura personal guardada correctamente.');
         await cargarCapturasPersonal();
         renderCapturasPersonal();
+        renderGraficosPersonal();
     } catch (e) {
         alert('Error guardando captura: ' + e.message);
     } finally {
@@ -983,48 +1369,63 @@ function renderCapturasPersonal() {
     cont.innerHTML = '';
 
     if (pCapturas.length === 0) {
-        cont.innerHTML = '<p style="color:#94a3b8; text-align:center; padding:14px;">Aún no has guardado capturas. Pulsa "📸 Guardar Captura" cuando quieras registrar un cierre.</p>';
+        cont.innerHTML = '<p style="color:#71717a; text-align:center; padding:14px;">Aún no has guardado capturas. Pulsa "📸 Guardar Captura" cuando quieras registrar un cierre.</p>';
         return;
     }
 
     pCapturas.forEach(function (cap, idx) {
         const fechaStr = new Date(cap.fecha).toLocaleString('es-VE');
         const varBal = pNum(cap.variacion_balance);
-        const varColor = varBal >= 0 ? '#4ade80' : '#f87171';
+        const varColor = varBal >= 0 ? '#047857' : '#b91c1c';
         const varTxt = (idx === pCapturas.length - 1) ? '(Captura inicial)' : ('Var: ' + (varBal >= 0 ? '+' : '') + '$' + varBal.toFixed(2));
         const det = cap.detalle_json || {};
+        const dnItems = Array.isArray(det.mi_dinero) ? det.mi_dinero : [];
         const mdItems = Array.isArray(det.me_deben) ? det.me_deben : [];
         const dbItems = Array.isArray(det.debo) ? det.debo : [];
 
+        const totDineroCap = det.total_dinero !== undefined ? pNum(det.total_dinero) : 0;
+        const totSoloMeDeben = pRound2(pNum(cap.total_me_deben) - totDineroCap);
+
+        const dnHtml = dnItems.map(function (it) {
+            const extra = it.moneda === 'USDT' ? (' (' + pNum(it.monto).toFixed(2) + ' USDT)') : '';
+            return '<div class="factura-row"><span style="color:#18181b;">💵 ' + pEsc(it.descripcion) + extra + '</span><b style="color:#0369a1;">$' + pNum(it.bcv).toFixed(2) + '</b></div>';
+        }).join('');
+
         const mdHtml = mdItems.map(function (it) {
             const extra = it.moneda === 'USDT' ? (' (' + pNum(it.monto).toFixed(2) + ' USDT)') : '';
-            return '<div class="factura-row"><span>📥 ' + pEsc(it.descripcion) + extra + '</span><b style="color:#4ade80;">$' + pNum(it.bcv).toFixed(2) + '</b></div>';
+            return '<div class="factura-row"><span style="color:#18181b;">📥 ' + pEsc(it.descripcion) + extra + '</span><b style="color:#047857;">$' + pNum(it.bcv).toFixed(2) + '</b></div>';
         }).join('');
 
         const dbHtml = dbItems.map(function (it) {
             const extra = it.moneda === 'USDT' ? (' (' + pNum(it.monto).toFixed(2) + ' USDT)') : '';
-            return '<div class="factura-row"><span>📤 ' + pEsc(it.descripcion) + extra + '</span><b style="color:#f87171;">-$' + pNum(it.bcv).toFixed(2) + '</b></div>';
+            return '<div class="factura-row"><span style="color:#18181b;">📤 ' + pEsc(it.descripcion) + extra + '</span><b style="color:#b91c1c;">-$' + pNum(it.bcv).toFixed(2) + '</b></div>';
         }).join('');
+
+        const resumenLinea = dnItems.length > 0
+            ? ('Mi Dinero: $' + totDineroCap.toFixed(2) + ' | Me Deben: $' + totSoloMeDeben.toFixed(2) + ' | Debo: $' + pNum(cap.total_debo).toFixed(2))
+            : ('Me Deben: $' + pNum(cap.total_me_deben).toFixed(2) + ' | Debo: $' + pNum(cap.total_debo).toFixed(2));
 
         cont.innerHTML +=
             '<div class="deudor-item">' +
                 '<div class="deudor-header" onclick="document.getElementById(\'p-cap-body-' + idx + '\').classList.toggle(\'open\')">' +
                     '<div>' +
-                        '<strong style="color:#d8b4fe;">' + fechaStr + '</strong><br>' +
-                        '<small style="color:#94a3b8;">Me Deben: $' + pNum(cap.total_me_deben).toFixed(2) + ' | Debo: $' + pNum(cap.total_debo).toFixed(2) + ' | Tasas: ' + pNum(cap.tasa_usdt) + '/' + pNum(cap.tasa_bcv) + '</small><br>' +
-                        '<small style="color:#94a3b8;">Período → Ventas: $' + pNum(cap.ventas_periodo).toFixed(2) + ' | Ganancia: $' + pNum(cap.ganancia_periodo).toFixed(2) + ' | Gastos: $' + pNum(cap.gastos_periodo).toFixed(2) + '</small>' +
+                        '<strong style="color:#6d28d9;">' + fechaStr + '</strong><br>' +
+                        '<small style="color:#52525b;">' + resumenLinea + ' | Tasas: ' + pNum(cap.tasa_usdt) + '/' + pNum(cap.tasa_bcv) + '</small><br>' +
+                        '<small style="color:#52525b;">Período → Ventas: $' + pNum(cap.ventas_periodo).toFixed(2) + ' | Ganancia: $' + pNum(cap.ganancia_periodo).toFixed(2) + ' | Gastos: $' + pNum(cap.gastos_periodo).toFixed(2) + '</small>' +
                     '</div>' +
                     '<div style="display:flex; align-items:center; gap:10px;">' +
                         '<div style="text-align:right;">' +
-                            '<b style="color:#facc15; font-size:1.08rem; display:block;">Neto: $' + pNum(cap.balance_neto).toFixed(2) + ' BCV</b>' +
+                            '<b style="color:#18181b; font-size:1.08rem; display:block;">Neto: $' + pNum(cap.balance_neto).toFixed(2) + ' BCV</b>' +
                             '<small style="color:' + varColor + '; font-weight:bold;">' + varTxt + ' &#9660;</small>' +
                         '</div>' +
-                        '<button onclick="event.stopPropagation(); exportarCapturaPersonalExcel(' + idx + ')" style="background:#10b981; color:#052e16; padding:7px 10px; font-size:0.8rem;">📥 Excel</button>' +
+                        '<button onclick="event.stopPropagation(); exportarCapturaPersonalExcel(' + idx + ')" style="background:#059669; color:#ffffff; padding:7px 10px; font-size:0.8rem; border-radius:10px;">📥 Excel</button>' +
                     '</div>' +
                 '</div>' +
                 '<div id="p-cap-body-' + idx + '" class="deudor-body">' +
-                    (mdHtml || '<p style="color:#94a3b8;">Sin Me Deben.</p>') +
-                    (dbHtml || '<p style="color:#94a3b8;">Sin Debo.</p>') +
+                    dnHtml +
+                    mdHtml +
+                    dbHtml +
+                    ((!dnHtml && !mdHtml && !dbHtml) ? '<p style="color:#71717a;">Sin detalle.</p>' : '') +
                 '</div>' +
             '</div>';
     });
@@ -1035,14 +1436,18 @@ window.exportarCapturaPersonalExcel = function (idx) {
     if (!cap) return;
     const fechaIso = new Date(cap.fecha).toISOString().slice(0, 10);
     const det = cap.detalle_json || {};
+    const dn = Array.isArray(det.mi_dinero) ? det.mi_dinero : [];
     const md = Array.isArray(det.me_deben) ? det.me_deben : [];
     const dbList = Array.isArray(det.debo) ? det.debo : [];
 
     const filas = [
         ['CAPTURA BALANCE PERSONAL (BCV)', 'Fecha: ' + new Date(cap.fecha).toLocaleString('es-VE'), 'USDT: ' + pNum(cap.tasa_usdt), 'BCV: ' + pNum(cap.tasa_bcv)],
         [],
-        ['Tipo', 'Descripción', 'Monto Original', 'Moneda', 'Equivalente BCV']
+        ['Sección', 'Descripción', 'Monto Original', 'Moneda', 'Equivalente BCV']
     ];
+    dn.forEach(function (it) {
+        filas.push(['MI DINERO', it.descripcion, pNum(it.monto).toFixed(2), it.moneda, pNum(it.bcv).toFixed(2)]);
+    });
     md.forEach(function (it) {
         filas.push(['ME DEBEN', it.descripcion, pNum(it.monto).toFixed(2), it.moneda, pNum(it.bcv).toFixed(2)]);
     });
@@ -1050,7 +1455,12 @@ window.exportarCapturaPersonalExcel = function (idx) {
         filas.push(['DEBO', it.descripcion, pNum(it.monto).toFixed(2), it.moneda, pNum(it.bcv).toFixed(2)]);
     });
     filas.push([]);
-    filas.push(['Total Me Deben (BCV)', pNum(cap.total_me_deben).toFixed(2)]);
+    if (det.total_dinero !== undefined) {
+        filas.push(['Total Mi Dinero (BCV)', pNum(det.total_dinero).toFixed(2)]);
+        filas.push(['Total Me Deben (BCV)', pRound2(pNum(cap.total_me_deben) - pNum(det.total_dinero)).toFixed(2)]);
+    } else {
+        filas.push(['Total Me Deben (BCV)', pNum(cap.total_me_deben).toFixed(2)]);
+    }
     filas.push(['Total Debo (BCV)', pNum(cap.total_debo).toFixed(2)]);
     filas.push(['BALANCE NETO (BCV)', pNum(cap.balance_neto).toFixed(2)]);
     filas.push(['Ventas Período (BCV)', pNum(cap.ventas_periodo).toFixed(2)]);

@@ -75,6 +75,7 @@ async function cargarApp(user) {
 }
 
 function ocultarTodosLosModulos() {
+    document.body.classList.remove('personal-glass-mode');
     Object.values(panels).forEach(p => { if (p) p.style.display = 'none'; });
     if (navAdmin) navAdmin.style.display = 'none';
     if (bolsasWrapper) bolsasWrapper.style.display = 'none';
@@ -125,6 +126,7 @@ window.seleccionarEspacioSuperAdmin = function (espacio) {
         if (typeof iniciarModuloBolsas === 'function') iniciarModuloBolsas();
     } else if (espacio === 'PERSONAL') {
         currentRole = 'PERSONAL';
+        document.body.classList.add('personal-glass-mode');
         if (lblEspacio) lblEspacio.innerText = '💼 Espacio Personal';
         const personalWrapper = document.getElementById('personal-wrapper');
         if (personalWrapper) personalWrapper.style.display = 'block';

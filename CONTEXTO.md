@@ -4,10 +4,10 @@
 
 ## 1. Estructura de Archivos
 - **`index.html`**: Interfaz única (SPA estática) con pantalla de login, Hub Super Usuario (`#superadmin-hub`), Módulo 1 **Cafetín** (`#nav-admin`, `#panel-*`), Módulo 2 **Bolsas** (`#bolsas-wrapper`, `#nav-bolsas`, `.b-panel`), Módulo 3 **Espacio Personal** (`#personal-wrapper`, `#nav-personal`, `.p-panel`) y modales.
-- **`app.js`** *(v25)*: Cliente Supabase (`db`), autenticación por roles (`SUPERADMIN`, `ADMIN`, `PASTOR`, `COBRADOR`, `BOLSAS`, `BOLSAS_VENDEDOR`), selector de espacios del Super Usuario (`#btn-superadmin-hub`, `seleccionarEspacioSuperAdmin`, `volverAlHubSuperAdmin`), utilidades de modales/Consola SQL y toda la lógica del módulo **Cafetín**.
+- **`app.js`** *(v26)*: Cliente Supabase (`db`), autenticación por roles (`SUPERADMIN`, `ADMIN`, `PASTOR`, `COBRADOR`, `BOLSAS`, `BOLSAS_VENDEDOR`), selector de espacios del Super Usuario (`#btn-superadmin-hub`, `seleccionarEspacioSuperAdmin`, `volverAlHubSuperAdmin`, toggle de clase `body.personal-glass-mode`), utilidades de modales/Consola SQL y toda la lógica del módulo **Cafetín**.
 - **`bolsas.js`** *(v12)*: Lógica exclusiva del módulo **Bolsas** (roles `BOLSAS` y `BOLSAS_VENDEDOR`), conversión BCV/USDT, POS con tarifas y facturas históricas, inventario con guardado masivo, deudores FIFO, flujo de aprobación de cobros, exportación a Excel (`.csv`), WhatsApp y generador de Nota de Entrega en imagen PNG (`<canvas>`).
-- **`personal.js`** *(v1)*: Lógica exclusiva del **Espacio Personal (Kawa)** (accesible solo desde `SUPERADMIN`), consolidado en **BCV** con cuentas en BCV/USDT (`Me Deben` / `Debo`), ventas y gastos diarios, capturas históricas con Excel y cálculo semanal del **10% Diezmos** + entregas.
-- **`style.css`** *(v7)*: Estilos oscuros responsivos para todos los módulos, tarjetas del Hub Super Usuario, badges de moneda/estado y tarjeta blanca `.recibo-preview-card`.
+- **`personal.js`** *(v4)*: Lógica exclusiva del **Espacio Personal (Kawa)** (accesible solo desde `SUPERADMIN`), interfaz **Glassy Dashboard V2 (Verde Turquesa Cristal Espejo)** con saludo dinámico, gráficos SVG en vivo (evolución/flujo y dona de distribución), consolidado en **BCV** con 3 bloques separados en BCV/USDT (**💵 Mi Dinero Disponible**, **📥 Me Deben** y **📤 Debo**), ventas y gastos diarios, capturas históricas con Excel y cálculo semanal del **10% Diezmos** + entregas.
+- **`style.css`** *(v9)*: Estilos oscuros responsivos para Cafetín, Bolsas y Hub Super Usuario + tema **Glassy Dashboard V2 Verde Turquesa Cristal Espejo** estrictamente aislado bajo `body.personal-glass-mode` para Espacio Personal, badges de moneda/estado y tarjeta blanca `.recibo-preview-card`.
 
 ---
 
@@ -49,7 +49,7 @@
 
 ### Módulo Espacio Personal (`personal_*`, exclusivo `SUPERADMIN`)
 - `personal_config` (`id=1`): `tasa_usdt`, `tasa_bcv`, `saldo_diezmos`.
-- `personal_cuentas`: `id`, `tipo` (`ME_DEBEN`/`DEBO`), `descripcion`, `monto`, `moneda` (`BCV`/`USDT`), `orden`, `updated_at`.
+- `personal_cuentas`: `id`, `tipo` (`MI_DINERO`/`ME_DEBEN`/`DEBO`, con respaldo automático `[DISPONIBLE]`), `descripcion`, `monto`, `moneda` (`BCV`/`USDT`), `orden`, `updated_at`.
 - `personal_ventas`: `id`, `fecha`, `descripcion`, `costo`, `venta`, `ganancia`, `moneda`, `cerrado`.
 - `personal_gastos`: `id`, `fecha`, `concepto`, `monto`, `moneda`, `cerrado`.
 - `personal_cierres`: `id`, `fecha`, `tasa_usdt`, `tasa_bcv`, `total_me_deben`, `total_debo`, `balance_neto`, `variacion_balance`, `ventas_periodo`, `ganancia_periodo`, `gastos_periodo`, `detalle_json`.
