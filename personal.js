@@ -1091,48 +1091,83 @@ window.cambiarPeriodoPersonal = function (periodo) {
             btn.style.color = (p === periodo) ? '#f0fdfa' : '#042f2e';
         }
     });
+    const elMes = document.getElementById('p-mes-selector');
+    if (elMes) {
+        if (periodo === 'mes') {
+            if (!elMes.value) {
+                const hoy = new Date();
+                elMes.value = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0');
+            }
+            elMes.style.display = 'inline-block';
+        } else {
+            elMes.style.display = 'none';
+        }
+    }
     renderDiarioPersonal();
 };
 
-function obtenerInicioPeriodoPersonal() {
+function obtenerRangoPeriodoPersonal() {
     const ahora = new Date();
+    const fmtDia = function (d) {
+        return d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
+    };
+
     if (pPeriodoDiario === 'hoy') {
-        return new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+        const inicio = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 0, 0, 0, 0);
+        const fin = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 23, 59, 59, 999);
+        return { inicio: inicio, fin: fin, titulo: 'RESUMEN DE HOY (' + fmtDia(inicio) + ' · BCV)' };
     }
+
     if (pPeriodoDiario === 'semana') {
-        const d = new Date(ahora);
-        d.setDate(d.getDate() - 7);
-        return d;
+        // Semana calendario: Lunes 00:00 a Domingo 23:59:59
+        const diaSem = ahora.getDay(); // 0=Dom, 1=Lun, ..., 6=Sab
+        const diffLunes = (diaSem === 0) ? 6 : (diaSem - 1);
+        const inicio = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() - diffLunes, 0, 0, 0, 0);
+        const fin = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 6, 23, 59, 59, 999);
+        return { inicio: inicio, fin: fin, titulo: 'RESUMEN DE LA SEMANA (Lun ' + fmtDia(inicio) + ' – Dom ' + fmtDia(fin) + ' · BCV)' };
     }
+
     if (pPeriodoDiario === 'mes') {
-        return new Date(ahora.getFullYear(), ahora.getMonth(), 1);
+        const elMes = document.getElementById('p-mes-selector');
+        let anio = ahora.getFullYear();
+        let mesIdx = ahora.getMonth();
+        if (elMes && /^\d{4}-\d{2}$/.test(elMes.value)) {
+            const partes = elMes.value.split('-');
+            anio = parseInt(partes[0], 10);
+            mesIdx = parseInt(partes[1], 10) - 1;
+        }
+        const inicio = new Date(anio, mesIdx, 1, 0, 0, 0, 0);
+        const fin = new Date(anio, mesIdx + 1, 0, 23, 59, 59, 999);
+        const nomMes = inicio.toLocaleDateString('es-VE', { month: 'long', year: 'numeric' });
+        const nomMesCap = nomMes.charAt(0).toUpperCase() + nomMes.slice(1);
+        return { inicio: inicio, fin: fin, titulo: 'RESUMEN DE ' + nomMesCap.toUpperCase() + ' (1 al ' + fin.getDate() + ' · BCV)' };
     }
+
     if (pPeriodoDiario === 'anio') {
-        return new Date(ahora.getFullYear(), 0, 1);
+        const anio = ahora.getFullYear();
+        const inicio = new Date(anio, 0, 1, 0, 0, 0, 0);
+        const fin = new Date(anio, 11, 31, 23, 59, 59, 999);
+        return { inicio: inicio, fin: fin, titulo: 'RESUMEN DEL AÑO ' + anio + ' (BCV)' };
     }
-    return new Date(0);
+
+    return { inicio: new Date(0), fin: new Date(8640000000000000), titulo: 'RESUMEN HISTÓRICO TOTAL (BCV)' };
 }
 
 function renderDiarioPersonal() {
-    const titulos = {
-        hoy: 'RESUMEN DE HOY (BCV)',
-        semana: 'RESUMEN DE LA SEMANA (Últimos 7 días · BCV)',
-        mes: 'RESUMEN DEL MES ACTUAL (BCV)',
-        anio: 'RESUMEN DEL AÑO ACTUAL (BCV)',
-        todo: 'RESUMEN HISTÓRICO TOTAL (BCV)'
-    };
+    const rango = obtenerRangoPeriodoPersonal();
     const elTit = document.getElementById('p-diario-titulo');
     const sufNeg = pNegocioDiario === 'TODOS' ? '' : (' · ' + pLabelNegocio(pNegocioDiario).toUpperCase());
-    if (elTit) elTit.innerText = (titulos[pPeriodoDiario] || titulos.hoy) + sufNeg;
+    if (elTit) elTit.innerText = rango.titulo + sufNeg;
 
-    const inicio = obtenerInicioPeriodoPersonal();
     const ventasFil = pVentas.filter(function (v) {
-        if (new Date(v.fecha) < inicio) return false;
+        const f = new Date(v.fecha);
+        if (f < rango.inicio || f > rango.fin) return false;
         if (pNegocioDiario !== 'TODOS' && pNormalizarNegocio(v.negocio, v.descripcion) !== pNegocioDiario) return false;
         return true;
     });
     const gastosFil = pGastos.filter(function (g) {
-        if (new Date(g.fecha) < inicio) return false;
+        const f = new Date(g.fecha);
+        if (f < rango.inicio || f > rango.fin) return false;
         if (pNegocioDiario !== 'TODOS' && pNormalizarNegocio(g.negocio, g.concepto) !== pNegocioDiario) return false;
         return true;
     });

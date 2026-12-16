@@ -852,6 +852,7 @@
                                 <button onclick="cambiarPeriodoPersonal('hoy')" class="compact-toggle" id="btn-pper-hoy" style="background:#042f2e; color:#f0fdfa; padding:6px 12px; font-size:0.84rem;">Hoy</button>
                                 <button onclick="cambiarPeriodoPersonal('semana')" class="compact-toggle" id="btn-pper-semana" style="padding:6px 12px; font-size:0.84rem;">Semana</button>
                                 <button onclick="cambiarPeriodoPersonal('mes')" class="compact-toggle" id="btn-pper-mes" style="padding:6px 12px; font-size:0.84rem;">Mes</button>
+                                <input type="month" id="p-mes-selector" onchange="renderDiarioPersonal()" style="display: none; width: auto; margin-bottom: 0; padding: 5px 9px; font-size: 0.82rem; border-radius: 999px;">
                                 <button onclick="cambiarPeriodoPersonal('anio')" class="compact-toggle" id="btn-pper-anio" style="padding:6px 12px; font-size:0.84rem;">Año</button>
                                 <button onclick="cambiarPeriodoPersonal('todo')" class="compact-toggle" id="btn-pper-todo" style="padding:6px 12px; font-size:0.84rem;">Todo</button>
                             </div>
@@ -1614,7 +1615,7 @@
 
     <script src="app.js?v=27"></script>
     <script src="bolsas.js?v=12"></script>
-    <script src="personal.js?v=7"></script>
+    <script src="personal.js?v=8"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';
