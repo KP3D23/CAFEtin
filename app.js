@@ -166,6 +166,12 @@ function configurarVistasPorRol() {
             <button onclick="mostrarPanel('historial')" class="btn-sec" id="btn-nav-historial">📒 Libro Mayor</button>
         `;
         cargarTodo();
+    } else if (currentRole === 'PERSONAL_PEDIDOS') {
+        document.body.classList.add('personal-glass-mode');
+        if (lblEspacio) lblEspacio.innerText = '🖨️ Pedidos Pendientes';
+        const personalWrapper = document.getElementById('personal-wrapper');
+        if (personalWrapper) personalWrapper.style.display = 'block';
+        if (typeof iniciarModuloPersonal === 'function') iniciarModuloPersonal();
     } else if (currentRole === 'COBRADOR') {
         mostrarPanel('deudores');
         cargarDeudores();

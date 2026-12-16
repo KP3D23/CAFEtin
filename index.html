@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sistema de Gestión - ERP</title>
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=10">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -666,7 +666,7 @@
         <!-- MÓDULO 3: ESPACIO PERSONAL (GLASSY DASHBOARD V2)  -->
         <!-- ================================================= -->
         <div id="personal-wrapper" style="display: none;">
-            <div class="glass-shell">
+            <div id="p-glass-shell" class="glass-shell">
                 <!-- SIDEBAR FLOTANTE DE CRISTAL -->
                 <nav id="nav-personal" class="glass-sidebar">
                     <button onclick="mostrarPanelPersonal('p-balance')" class="glass-nav-btn active" id="btn-nav-p-balance" title="Balance">
@@ -676,6 +676,11 @@
                     <button onclick="mostrarPanelPersonal('p-diario')" class="glass-nav-btn" id="btn-nav-p-diario" title="Ventas y Gastos">
                         <span class="g-ico">💰</span>
                         <span>Diario</span>
+                    </button>
+                    <button onclick="mostrarPanelPersonal('p-pedidos')" class="glass-nav-btn" id="btn-nav-p-pedidos" title="Pedidos Pendientes">
+                        <span class="g-ico">🖨️</span>
+                        <span>Pedidos</span>
+                        <span id="badge-p-pedidos" class="glass-nav-badge" style="display: none;">0</span>
                     </button>
                     <button onclick="mostrarPanelPersonal('p-diezmos')" class="glass-nav-btn" id="btn-nav-p-diezmos" title="Diezmos 10%">
                         <span class="g-ico">🙏</span>
@@ -694,7 +699,7 @@
                             <div id="p-saludo-titulo" class="glass-greeting">Buen día, Kawa</div>
                             <div id="p-saludo-fecha" class="glass-subtitle">Espacio Personal · Consolidado en BCV</div>
                         </div>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <div id="p-hero-actions" style="display: flex; gap: 8px; flex-wrap: wrap;">
                             <button onclick="copiarBalancePersonalWhatsApp()" class="glass-pill-btn">📋 WhatsApp</button>
                             <button id="btn-guardar-captura-personal" onclick="guardarCapturaPersonal()" class="glass-pill-btn glass-pill-primary">📸 Guardar Captura</button>
                         </div>
@@ -934,6 +939,105 @@
                                 <div class="card-title" style="color: #b91c1c;">📋 Gastos del Período</div>
                                 <div id="p-lista-gastos"></div>
                             </div>
+                        </div>
+                    </section>
+
+                    <!-- 2B. PEDIDOS PENDIENTES (IMPRESIÓN 3D · KAWA Y LEIDY) -->
+                    <section id="p-pedidos" class="p-panel" style="display: none;">
+                        <div class="glass-kpi-grid glass-kpi-grid-3">
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Por Imprimir</span>
+                                    <span class="glass-kpi-icon">⏳</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #b45309;"><span id="p-ped-kpi-pend">0</span></div>
+                                <div class="glass-kpi-sub">Pedidos en cola</div>
+                            </div>
+
+                            <div class="glass-kpi-card">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Por Cobrar</span>
+                                    <span class="glass-kpi-icon">💸</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #b91c1c;"><span id="p-ped-kpi-cobrar">$0.00</span></div>
+                                <div id="p-ped-kpi-cobrar-sub" class="glass-kpi-sub">Pendientes de pago</div>
+                            </div>
+
+                            <div class="glass-kpi-card glass-kpi-featured">
+                                <div class="glass-kpi-top">
+                                    <span class="glass-kpi-label">Listos</span>
+                                    <span class="glass-kpi-icon">✅</span>
+                                </div>
+                                <div class="glass-kpi-value" style="color: #047857;"><span id="p-ped-kpi-listos">0</span></div>
+                                <div class="glass-kpi-sub">Impresos / Entregados</div>
+                            </div>
+                        </div>
+
+                        <!-- FORMULARIO NUEVO PEDIDO -->
+                        <div class="card">
+                            <div class="card-title" style="color: #042f2e; margin-bottom: 12px;">➕ Registrar Pedido Pendiente</div>
+
+                            <label>Descripción del pedido (Cliente, modelo, color, cantidad...)</label>
+                            <textarea id="p-ped-desc" rows="2" placeholder="Ej: Llavero Pikachu amarillo x2 para María, entregar el viernes..." style="resize: vertical;"></textarea>
+
+                            <div style="display: grid; grid-template-columns: 1.4fr 1fr 1.3fr; gap: 10px;">
+                                <div>
+                                    <label>Precio a cobrar ($)</label>
+                                    <input type="number" id="p-ped-precio" step="0.01" placeholder="0.00">
+                                </div>
+                                <div>
+                                    <label>Moneda</label>
+                                    <select id="p-ped-moneda">
+                                        <option value="BCV">BCV ($)</option>
+                                        <option value="USDT">USDT ($)</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label>Estado del pago</label>
+                                    <select id="p-ped-estado-pago" onchange="toggleCuandoPagaPedido('nuevo')">
+                                        <option value="PENDIENTE">⏳ Pendiente</option>
+                                        <option value="PAGADO">✅ Ya pagó</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                                <div id="p-ped-cuando-wrap">
+                                    <label>¿Cuándo pagará? / Nota de pago</label>
+                                    <input type="text" id="p-ped-cuando" placeholder="Ej: Al entregar, viernes 18/12, abonó $5...">
+                                </div>
+                                <div>
+                                    <label>URL de MakerWorld (Opcional)</label>
+                                    <input type="url" id="p-ped-url" placeholder="https://makerworld.com/es/models/...">
+                                </div>
+                            </div>
+
+                            <label>Imagen de referencia (Opcional · foto del modelo o diseño)</label>
+                            <div class="pedido-upload-box">
+                                <input type="file" id="p-ped-img-file" accept="image/*" onchange="procesarImagenPedido(this, 'nuevo')" style="margin-bottom: 0; padding: 8px; flex: 1;">
+                                <div id="p-ped-img-preview-wrap" style="display: none; align-items: center; gap: 8px;">
+                                    <img id="p-ped-img-preview" alt="Vista previa" class="pedido-thumb-mini">
+                                    <button type="button" onclick="limpiarImagenPedido('nuevo')" style="background: rgba(220,38,38,0.14); color: #b91c1c; border: 1px solid rgba(220,38,38,0.28); padding: 6px 10px; font-size: 0.8rem; border-radius: 10px;">✕ Quitar</button>
+                                </div>
+                            </div>
+
+                            <button id="btn-guardar-pedido-personal" onclick="guardarPedidoPersonal()" class="glass-pill-btn glass-pill-primary" style="width: 100%; padding: 12px; font-size: 0.95rem; margin-top: 10px;">🖨️ Guardar Pedido</button>
+                        </div>
+
+                        <!-- FILTROS Y LISTA DE PEDIDOS -->
+                        <div class="card">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                                <div class="card-title" style="margin: 0;">📋 Lista de Pedidos</div>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <button onclick="cambiarFiltroPedidosPersonal('pendientes')" class="compact-toggle" id="btn-pped-pendientes" style="background:#042f2e; color:#f0fdfa; padding:6px 12px; font-size:0.84rem;">⏳ Activos</button>
+                                    <button onclick="cambiarFiltroPedidosPersonal('sin_pagar')" class="compact-toggle" id="btn-pped-sin_pagar" style="padding:6px 12px; font-size:0.84rem;">💸 Sin pagar</button>
+                                    <button onclick="cambiarFiltroPedidosPersonal('listos')" class="compact-toggle" id="btn-pped-listos" style="padding:6px 12px; font-size:0.84rem;">✅ Listos</button>
+                                    <button onclick="cambiarFiltroPedidosPersonal('todos')" class="compact-toggle" id="btn-pped-todos" style="padding:6px 12px; font-size:0.84rem;">📋 Todos</button>
+                                </div>
+                            </div>
+
+                            <input type="text" id="p-ped-buscar" placeholder="🔍 Buscar pedido por descripción, cliente o nota..." oninput="renderPedidosPersonal()" style="margin-bottom: 12px;">
+                            <div id="p-lista-pedidos" class="pedidos-grid"></div>
                         </div>
                     </section>
 
@@ -1359,9 +1463,79 @@
         </div>
     </div>
 
-    <script src="app.js?v=26"></script>
+    <div id="modal-p-edit-pedido" class="modal-bg">
+        <div class="modal-content" style="max-width: 500px; max-height: 90vh; overflow-y: auto;">
+            <h3 style="color: #2dd4bf; margin-bottom: 12px;">✏️ Editar Pedido</h3>
+            <label>Descripción</label>
+            <textarea id="p-eped-desc" rows="2" style="resize: vertical;"></textarea>
+
+            <div style="display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px;">
+                <div>
+                    <label>Precio ($)</label>
+                    <input type="number" id="p-eped-precio" step="0.01">
+                </div>
+                <div>
+                    <label>Moneda</label>
+                    <select id="p-eped-moneda">
+                        <option value="BCV">BCV</option>
+                        <option value="USDT">USDT</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                    <label>Estado de impresión</label>
+                    <select id="p-eped-estado">
+                        <option value="PENDIENTE">⏳ Por imprimir</option>
+                        <option value="IMPRIMIENDO">🖨️ Imprimiendo</option>
+                        <option value="LISTO">✅ Listo / Entregado</option>
+                    </select>
+                </div>
+                <div>
+                    <label>Estado de pago</label>
+                    <select id="p-eped-estado-pago" onchange="toggleCuandoPagaPedido('edit')">
+                        <option value="PENDIENTE">⏳ Pendiente</option>
+                        <option value="PAGADO">✅ Pagado</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="p-eped-cuando-wrap">
+                <label>¿Cuándo pagará? / Nota de pago</label>
+                <input type="text" id="p-eped-cuando" placeholder="Ej: Al entregar, viernes...">
+            </div>
+
+            <label>URL de MakerWorld (Opcional)</label>
+            <input type="url" id="p-eped-url" placeholder="https://makerworld.com/...">
+
+            <label>Imagen (Opcional)</label>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px;">
+                <input type="file" id="p-eped-img-file" accept="image/*" onchange="procesarImagenPedido(this, 'edit')" style="margin-bottom: 0; padding: 8px; flex: 1;">
+                <div id="p-eped-img-preview-wrap" style="display: none; align-items: center; gap: 8px;">
+                    <img id="p-eped-img-preview" alt="Vista previa" class="pedido-thumb-mini">
+                    <button type="button" onclick="limpiarImagenPedido('edit')" style="background: #7f1d1d; color: #fecaca; padding: 6px 10px; font-size: 0.8rem;">✕ Quitar</button>
+                </div>
+            </div>
+
+            <div class="modal-btn-row">
+                <button id="btn-p-guardar-eped" onclick="guardarEdicionPedidoPersonal()" class="btn-main" style="background: #2dd4bf; color: #042f2e; flex: 1;">Guardar Cambios</button>
+                <button onclick="cerrarModal('modal-p-edit-pedido')" class="btn-cancel">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-p-ver-imagen" class="modal-bg" onclick="cerrarModal('modal-p-ver-imagen')">
+        <div class="modal-content" style="max-width: 640px; padding: 14px; text-align: center;" onclick="event.stopPropagation()">
+            <img id="p-ver-img-full" alt="Imagen del pedido" style="max-width: 100%; max-height: 75vh; border-radius: 12px; display: block; margin: 0 auto 10px;">
+            <p id="p-ver-img-desc" style="color: #cbd5e1; font-size: 0.9rem; margin-bottom: 10px;"></p>
+            <button onclick="cerrarModal('modal-p-ver-imagen')" class="btn-cancel" style="width: 100%;">Cerrar</button>
+        </div>
+    </div>
+
+    <script src="app.js?v=27"></script>
     <script src="bolsas.js?v=12"></script>
-    <script src="personal.js?v=4"></script>
+    <script src="personal.js?v=5"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';

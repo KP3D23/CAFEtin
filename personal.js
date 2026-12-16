@@ -12,6 +12,7 @@ let pGastos = [];
 let pCapturas = [];
 let pDiezmosCierres = [];
 let pDiezmosPagos = [];
+let pPedidos = [];
 
 let pTasaUsdt = 1090;
 let pTasaBcv = 922;
@@ -19,6 +20,10 @@ let pSaldoDiezmos = 0;
 let pPeriodoDiario = 'hoy';
 let pEditCuentaId = null;
 let pEditCuentaTipo = 'ME_DEBEN';
+let pFiltroPedidos = 'pendientes';
+let pPedidoImgNueva = null;
+let pPedidoImgEdit = null;
+let pEditPedidoId = null;
 
 /* =========================================================
    0. UTILIDADES
@@ -89,17 +94,28 @@ function pSetBtnLoading(btnId, loading, texto) {
 /* =========================================================
    1. INICIALIZACION Y NAVEGACION
    ========================================================= */
+function pEsSoloPedidos() {
+    return typeof currentRole !== 'undefined' && currentRole === 'PERSONAL_PEDIDOS';
+}
+
+function pUsuarioActualCorto() {
+    try {
+        if (typeof currentUser === 'string' && currentUser.trim()) {
+            return currentUser.split('@')[0].trim();
+        }
+        if (currentUser && typeof currentUser === 'object' && currentUser.email) {
+            return String(currentUser.email).split('@')[0].trim();
+        }
+    } catch (_) {}
+    return 'kawa';
+}
+
 function actualizarSaludoPersonal() {
     const ahora = new Date();
     const h = ahora.getHours();
     const saludo = h < 12 ? 'Buenos días' : (h < 19 ? 'Buenas tardes' : 'Buenas noches');
-    let nombre = 'Kawa';
-    try {
-        if (typeof currentUser === 'string' && currentUser.trim()) {
-            const base = currentUser.split('@')[0].trim();
-            if (base) nombre = base.charAt(0).toUpperCase() + base.slice(1);
-        }
-    } catch (_) {}
+    const base = pUsuarioActualCorto();
+    const nombre = base ? (base.charAt(0).toUpperCase() + base.slice(1)) : 'Kawa';
 
     const elTit = document.getElementById('p-saludo-titulo');
     if (elTit) elTit.innerText = saludo + ', ' + nombre;
@@ -112,23 +128,45 @@ function actualizarSaludoPersonal() {
             month: 'long'
         });
         const fechaCap = fechaLarga.charAt(0).toUpperCase() + fechaLarga.slice(1);
-        elFec.innerText = fechaCap + ' · Balance consolidado en BCV';
+        elFec.innerText = pEsSoloPedidos()
+            ? (fechaCap + ' · Pedidos Pendientes (Impresión 3D)')
+            : (fechaCap + ' · Balance consolidado en BCV');
     }
 }
 
 window.iniciarModuloPersonal = function () {
+    const soloPedidos = pEsSoloPedidos();
+    const nav = document.getElementById('nav-personal');
+    const heroActions = document.getElementById('p-hero-actions');
+    const shell = document.getElementById('p-glass-shell');
+
+    if (nav) nav.style.display = soloPedidos ? 'none' : 'flex';
+    if (heroActions) heroActions.style.display = soloPedidos ? 'none' : 'flex';
+    if (shell) shell.classList.toggle('solo-pedidos', soloPedidos);
+
+    actualizarSaludoPersonal();
+
+    if (soloPedidos) {
+        mostrarPanelPersonal('p-pedidos');
+        cargarPedidosPersonal();
+        return;
+    }
+
     const hoy = pHoyISO();
     const elVf = document.getElementById('p-v-fecha');
     const elGf = document.getElementById('p-g-fecha');
     if (elVf && !elVf.value) elVf.value = hoy;
     if (elGf && !elGf.value) elGf.value = hoy;
 
-    actualizarSaludoPersonal();
     mostrarPanelPersonal('p-balance');
     cargarTodoPersonal();
 };
 
 window.mostrarPanelPersonal = function (panelId) {
+    if (pEsSoloPedidos() && panelId !== 'p-pedidos') {
+        panelId = 'p-pedidos';
+    }
+
     document.querySelectorAll('.p-panel').forEach(function (p) {
         p.style.display = 'none';
     });
@@ -146,18 +184,24 @@ window.mostrarPanelPersonal = function (panelId) {
         actualizarPreviewGananciaPersonal();
         renderDiarioPersonal();
     }
+    if (panelId === 'p-pedidos') renderPedidosPersonal();
     if (panelId === 'p-diezmos') renderDiezmosPersonal();
     if (panelId === 'p-capturas') renderCapturasPersonal();
 };
 
 window.cargarTodoPersonal = async function () {
+    if (pEsSoloPedidos()) {
+        await cargarPedidosPersonal();
+        return;
+    }
     await cargarConfigPersonal();
     await Promise.all([
         cargarCuentasPersonal(),
         cargarVentasPersonal(),
         cargarGastosPersonal(),
         cargarCapturasPersonal(),
-        cargarDiezmosPersonal()
+        cargarDiezmosPersonal(),
+        cargarPedidosPersonal()
     ]);
     recalcularBalancePersonal();
     renderDiarioPersonal();
@@ -1479,3 +1523,419 @@ window.exportarCapturaPersonalExcel = function (idx) {
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 };
+
+
+/* =========================================================
+   6. PEDIDOS PENDIENTES (IMPRESIÓN 3D · KAWA Y LEIDY)
+   ========================================================= */
+function pNormalizarUrlExterna(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^javascript:/i.test(s) || /^data:/i.test(s)) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    return 'https://' + s;
+}
+
+window.toggleCuandoPagaPedido = function (modo) {
+    const selId = modo === 'edit' ? 'p-eped-estado-pago' : 'p-ped-estado-pago';
+    const wrapId = modo === 'edit' ? 'p-eped-cuando-wrap' : 'p-ped-cuando-wrap';
+    const sel = document.getElementById(selId);
+    const wrap = document.getElementById(wrapId);
+    if (!sel || !wrap) return;
+    wrap.style.opacity = (sel.value === 'PAGADO') ? '0.55' : '1';
+};
+
+window.procesarImagenPedido = function (inputEl, modo) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+        alert('Selecciona un archivo de imagen válido (JPG, PNG, WEBP).');
+        inputEl.value = '';
+        return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function (ev) {
+        const img = new Image();
+        img.onload = function () {
+            const maxDim = 840;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+                if (w >= h) {
+                    h = Math.round(h * (maxDim / w));
+                    w = maxDim;
+                } else {
+                    w = Math.round(w * (maxDim / h));
+                    h = maxDim;
+                }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+
+            if (modo === 'edit') {
+                pPedidoImgEdit = dataUrl;
+                const prev = document.getElementById('p-eped-img-preview');
+                const wrap = document.getElementById('p-eped-img-preview-wrap');
+                if (prev) prev.src = dataUrl;
+                if (wrap) wrap.style.display = 'inline-flex';
+            } else {
+                pPedidoImgNueva = dataUrl;
+                const prev = document.getElementById('p-ped-img-preview');
+                const wrap = document.getElementById('p-ped-img-preview-wrap');
+                if (prev) prev.src = dataUrl;
+                if (wrap) wrap.style.display = 'inline-flex';
+            }
+        };
+        img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+};
+
+window.limpiarImagenPedido = function (modo) {
+    if (modo === 'edit') {
+        pPedidoImgEdit = '';
+        const inp = document.getElementById('p-eped-img-file');
+        const wrap = document.getElementById('p-eped-img-preview-wrap');
+        if (inp) inp.value = '';
+        if (wrap) wrap.style.display = 'none';
+    } else {
+        pPedidoImgNueva = null;
+        const inp = document.getElementById('p-ped-img-file');
+        const wrap = document.getElementById('p-ped-img-preview-wrap');
+        if (inp) inp.value = '';
+        if (wrap) wrap.style.display = 'none';
+    }
+};
+
+async function cargarPedidosPersonal() {
+    try {
+        const res = await db.from('personal_pedidos').select('*').order('fecha', { ascending: false });
+        if (res.error) throw res.error;
+        pPedidos = res.data || [];
+    } catch (e) {
+        console.warn('personal_pedidos aún no disponible:', e.message);
+        pPedidos = [];
+    }
+    actualizarBadgePedidosPersonal();
+    renderPedidosPersonal();
+}
+
+function actualizarBadgePedidosPersonal() {
+    const pendCount = pPedidos.filter(function (p) { return p.estado_pedido !== 'LISTO'; }).length;
+    const badge = document.getElementById('badge-p-pedidos');
+    if (badge) {
+        if (pendCount > 0) {
+            badge.innerText = pendCount;
+            badge.style.display = 'inline-flex';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+}
+
+window.cambiarFiltroPedidosPersonal = function (filtro) {
+    pFiltroPedidos = filtro;
+    ['pendientes', 'sin_pagar', 'listos', 'todos'].forEach(function (f) {
+        const btn = document.getElementById('btn-pped-' + f);
+        if (btn) {
+            btn.style.background = (f === filtro) ? '#042f2e' : 'rgba(255, 255, 255, 0.68)';
+            btn.style.color = (f === filtro) ? '#f0fdfa' : '#042f2e';
+        }
+    });
+    renderPedidosPersonal();
+};
+
+function renderPedidosPersonal() {
+    const porImprimir = pPedidos.filter(function (p) { return p.estado_pedido !== 'LISTO'; }).length;
+    const listos = pPedidos.filter(function (p) { return p.estado_pedido === 'LISTO'; }).length;
+
+    let cobrarBcv = 0;
+    let cobrarUsdt = 0;
+    let cantSinPagar = 0;
+    pPedidos.forEach(function (p) {
+        if (p.estado_pago !== 'PAGADO') {
+            cantSinPagar++;
+            if (p.moneda === 'USDT') cobrarUsdt = pRound2(cobrarUsdt + pNum(p.precio));
+            else cobrarBcv = pRound2(cobrarBcv + pNum(p.precio));
+        }
+    });
+
+    const elPend = document.getElementById('p-ped-kpi-pend');
+    const elList = document.getElementById('p-ped-kpi-listos');
+    const elCob = document.getElementById('p-ped-kpi-cobrar');
+    const elCobSub = document.getElementById('p-ped-kpi-cobrar-sub');
+    if (elPend) elPend.innerText = porImprimir;
+    if (elList) elList.innerText = listos;
+    if (elCob) {
+        if (cobrarUsdt > 0 && cobrarBcv > 0) {
+            elCob.innerText = '$' + cobrarBcv.toFixed(2) + ' BCV';
+            if (elCobSub) elCobSub.innerText = '+ $' + cobrarUsdt.toFixed(2) + ' USDT (' + cantSinPagar + ' sin pagar)';
+        } else if (cobrarUsdt > 0) {
+            elCob.innerText = '$' + cobrarUsdt.toFixed(2) + ' USDT';
+            if (elCobSub) elCobSub.innerText = cantSinPagar + ' pedido(s) sin pagar';
+        } else {
+            elCob.innerText = '$' + cobrarBcv.toFixed(2);
+            if (elCobSub) elCobSub.innerText = cantSinPagar + ' pedido(s) sin pagar (BCV)';
+        }
+    }
+
+    const cont = document.getElementById('p-lista-pedidos');
+    if (!cont) return;
+    cont.innerHTML = '';
+
+    const q = (document.getElementById('p-ped-buscar') ? document.getElementById('p-ped-buscar').value : '').trim().toLowerCase();
+
+    const filtrados = pPedidos.filter(function (p) {
+        if (pFiltroPedidos === 'pendientes') {
+            if (p.estado_pedido === 'LISTO' && p.estado_pago === 'PAGADO') return false;
+        } else if (pFiltroPedidos === 'sin_pagar') {
+            if (p.estado_pago === 'PAGADO') return false;
+        } else if (pFiltroPedidos === 'listos') {
+            if (p.estado_pedido !== 'LISTO') return false;
+        }
+        if (q) {
+            const hay = (String(p.descripcion || '') + ' ' + String(p.cuando_paga || '') + ' ' + String(p.creado_por || '')).toLowerCase();
+            if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+    });
+
+    if (filtrados.length === 0) {
+        cont.innerHTML = '<p style="color:#134e4a; text-align:center; padding:18px; grid-column:1/-1; font-weight:600;">No hay pedidos en esta vista. ¡Agrega uno arriba cuando tengas un encargo!</p>';
+        return;
+    }
+
+    filtrados.forEach(function (ped) {
+        const mon = ped.moneda === 'USDT' ? 'USDT' : 'BCV';
+        const fechaStr = new Date(ped.fecha).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+        const pagado = ped.estado_pago === 'PAGADO';
+        const est = ped.estado_pedido || 'PENDIENTE';
+        const urlSafe = pNormalizarUrlExterna(ped.makerworld_url);
+
+        let pillEst = '<span class="pedido-pill pedido-pill-pend">⏳ Por imprimir</span>';
+        let nextEst = 'IMPRIMIENDO';
+        let nextEstLbl = '🖨️ Pasar a Imprimiendo';
+        if (est === 'IMPRIMIENDO') {
+            pillEst = '<span class="pedido-pill pedido-pill-imp">🖨️ Imprimiendo</span>';
+            nextEst = 'LISTO';
+            nextEstLbl = '✅ Marcar Listo';
+        } else if (est === 'LISTO') {
+            pillEst = '<span class="pedido-pill pedido-pill-listo">✅ Listo</span>';
+            nextEst = 'PENDIENTE';
+            nextEstLbl = '↩️ Reabrir';
+        }
+
+        const pillPago = pagado
+            ? '<span class="pedido-pill pedido-pill-pagado">💵 Pagado</span>'
+            : '<span class="pedido-pill pedido-pill-porpagar">💸 Por pagar</span>';
+
+        const thumbHtml = ped.imagen_url
+            ? '<img src="' + pEsc(ped.imagen_url) + '" alt="Pedido" class="pedido-thumb btn-p-ver-img">'
+            : '<div class="pedido-thumb-placeholder">🖨️</div>';
+
+        const cuandoHtml = (!pagado && ped.cuando_paga)
+            ? '<div style="font-size:0.82rem; color:#991b1b; font-weight:700; margin-top:4px;">📅 Paga: ' + pEsc(ped.cuando_paga) + '</div>'
+            : (pagado && ped.cuando_paga ? '<div style="font-size:0.8rem; color:#115e59; margin-top:4px;">📝 ' + pEsc(ped.cuando_paga) + '</div>' : '');
+
+        const urlHtml = urlSafe
+            ? '<a href="' + pEsc(urlSafe) + '" target="_blank" rel="noopener noreferrer" class="pedido-url-link">🔗 Abrir en MakerWorld ↗</a>'
+            : '';
+
+        const card = document.createElement('div');
+        card.className = 'pedido-card' + (est === 'LISTO' ? ' pedido-listo' : '');
+        card.innerHTML =
+            '<div class="pedido-card-top">' +
+                thumbHtml +
+                '<div style="flex:1; min-width:0;">' +
+                    '<div class="pedido-badges" style="margin-bottom:6px;">' +
+                        pillEst + pillPago +
+                    '</div>' +
+                    '<div style="font-weight:800; color:#042f2e; font-size:0.96rem; line-height:1.35; word-break:break-word;">' + pEsc(ped.descripcion) + '</div>' +
+                    '<div style="margin-top:6px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                        '<strong style="font-size:1.12rem; color:#0369a1;">$' + pNum(ped.precio).toFixed(2) + '</strong> ' + pBadgeMoneda(mon) +
+                        '<small style="color:#134e4a; font-weight:600;">· ' + fechaStr + (ped.creado_por ? (' · 👤 ' + pEsc(ped.creado_por)) : '') + '</small>' +
+                    '</div>' +
+                    cuandoHtml +
+                '</div>' +
+            '</div>' +
+            urlHtml +
+            '<div class="pedido-actions">' +
+                '<button class="pedido-act-btn btn-ped-est">' + nextEstLbl + '</button>' +
+                '<button class="pedido-act-btn btn-ped-pago">' + (pagado ? '↩️ Sin pagar' : '💵 Marcar Pagado') + '</button>' +
+                '<button class="pedido-act-btn btn-ped-edit">✏️ Editar</button>' +
+                '<button class="pedido-act-btn btn-ped-del" style="background:rgba(220,38,38,0.12); color:#b91c1c; border-color:rgba(220,38,38,0.25);">🗑️</button>' +
+            '</div>';
+
+        const imgBtn = card.querySelector('.btn-p-ver-img');
+        if (imgBtn) {
+            imgBtn.onclick = function () {
+                const full = document.getElementById('p-ver-img-full');
+                const descEl = document.getElementById('p-ver-img-desc');
+                if (full) full.src = ped.imagen_url;
+                if (descEl) descEl.innerText = ped.descripcion || '';
+                abrirModal('modal-p-ver-imagen');
+            };
+        }
+        card.querySelector('.btn-ped-est').onclick = function () {
+            cambiarEstadoPedidoRapido(ped.id, nextEst);
+        };
+        card.querySelector('.btn-ped-pago').onclick = function () {
+            togglePagoPedidoRapido(ped.id, pagado ? 'PENDIENTE' : 'PAGADO');
+        };
+        card.querySelector('.btn-ped-edit').onclick = function () {
+            abrirModalEditarPedidoPersonal(ped);
+        };
+        card.querySelector('.btn-ped-del').onclick = function () {
+            eliminarPedidoPersonal(ped.id, ped.descripcion);
+        };
+
+        cont.appendChild(card);
+    });
+}
+
+window.guardarPedidoPersonal = async function () {
+    const desc = (document.getElementById('p-ped-desc') ? document.getElementById('p-ped-desc').value : '').trim();
+    const precio = Math.max(0, pNum(document.getElementById('p-ped-precio') ? document.getElementById('p-ped-precio').value : 0));
+    const moneda = document.getElementById('p-ped-moneda') ? document.getElementById('p-ped-moneda').value : 'BCV';
+    const estadoPago = document.getElementById('p-ped-estado-pago') ? document.getElementById('p-ped-estado-pago').value : 'PENDIENTE';
+    const cuandoPaga = (document.getElementById('p-ped-cuando') ? document.getElementById('p-ped-cuando').value : '').trim();
+    const makerUrl = pNormalizarUrlExterna(document.getElementById('p-ped-url') ? document.getElementById('p-ped-url').value : '');
+
+    if (!desc) return alert('Escribe la descripción del pedido.');
+
+    pSetBtnLoading('btn-guardar-pedido-personal', true, 'Guardando pedido...');
+    try {
+        const res = await db.from('personal_pedidos').insert([{
+            descripcion: desc,
+            imagen_url: pPedidoImgNueva || null,
+            makerworld_url: makerUrl || null,
+            precio: precio,
+            moneda: moneda,
+            estado_pago: estadoPago,
+            cuando_paga: cuandoPaga || null,
+            estado_pedido: 'PENDIENTE',
+            creado_por: pUsuarioActualCorto()
+        }]);
+        if (res.error) throw res.error;
+
+        document.getElementById('p-ped-desc').value = '';
+        document.getElementById('p-ped-precio').value = '';
+        document.getElementById('p-ped-cuando').value = '';
+        document.getElementById('p-ped-url').value = '';
+        document.getElementById('p-ped-estado-pago').value = 'PENDIENTE';
+        toggleCuandoPagaPedido('nuevo');
+        limpiarImagenPedido('nuevo');
+
+        await cargarPedidosPersonal();
+    } catch (e) {
+        alert('Error guardando pedido: ' + e.message);
+    } finally {
+        pSetBtnLoading('btn-guardar-pedido-personal', false);
+    }
+};
+
+async function cambiarEstadoPedidoRapido(id, nuevoEstado) {
+    try {
+        const res = await db.from('personal_pedidos').update({
+            estado_pedido: nuevoEstado,
+            updated_at: new Date().toISOString()
+        }).eq('id', id);
+        if (res.error) throw res.error;
+        await cargarPedidosPersonal();
+    } catch (e) {
+        alert('Error actualizando estado: ' + e.message);
+    }
+}
+
+async function togglePagoPedidoRapido(id, nuevoPago) {
+    try {
+        const res = await db.from('personal_pedidos').update({
+            estado_pago: nuevoPago,
+            updated_at: new Date().toISOString()
+        }).eq('id', id);
+        if (res.error) throw res.error;
+        await cargarPedidosPersonal();
+    } catch (e) {
+        alert('Error actualizando pago: ' + e.message);
+    }
+}
+
+function abrirModalEditarPedidoPersonal(ped) {
+    pEditPedidoId = ped.id;
+    pPedidoImgEdit = ped.imagen_url || '';
+
+    document.getElementById('p-eped-desc').value = ped.descripcion || '';
+    document.getElementById('p-eped-precio').value = pNum(ped.precio).toFixed(2);
+    document.getElementById('p-eped-moneda').value = ped.moneda === 'USDT' ? 'USDT' : 'BCV';
+    document.getElementById('p-eped-estado').value = ped.estado_pedido || 'PENDIENTE';
+    document.getElementById('p-eped-estado-pago').value = ped.estado_pago === 'PAGADO' ? 'PAGADO' : 'PENDIENTE';
+    document.getElementById('p-eped-cuando').value = ped.cuando_paga || '';
+    document.getElementById('p-eped-url').value = ped.makerworld_url || '';
+    const inpFile = document.getElementById('p-eped-img-file');
+    if (inpFile) inpFile.value = '';
+
+    const prev = document.getElementById('p-eped-img-preview');
+    const wrap = document.getElementById('p-eped-img-preview-wrap');
+    if (pPedidoImgEdit && prev && wrap) {
+        prev.src = pPedidoImgEdit;
+        wrap.style.display = 'inline-flex';
+    } else if (wrap) {
+        wrap.style.display = 'none';
+    }
+
+    toggleCuandoPagaPedido('edit');
+    abrirModal('modal-p-edit-pedido');
+}
+
+window.guardarEdicionPedidoPersonal = async function () {
+    const desc = document.getElementById('p-eped-desc').value.trim();
+    const precio = Math.max(0, pNum(document.getElementById('p-eped-precio').value));
+    const moneda = document.getElementById('p-eped-moneda').value;
+    const estadoPedido = document.getElementById('p-eped-estado').value;
+    const estadoPago = document.getElementById('p-eped-estado-pago').value;
+    const cuandoPaga = document.getElementById('p-eped-cuando').value.trim();
+    const makerUrl = pNormalizarUrlExterna(document.getElementById('p-eped-url').value);
+
+    if (!desc) return alert('La descripción no puede quedar vacía.');
+
+    pSetBtnLoading('btn-p-guardar-eped', true, 'Guardando...');
+    try {
+        const res = await db.from('personal_pedidos').update({
+            descripcion: desc,
+            imagen_url: pPedidoImgEdit || null,
+            makerworld_url: makerUrl || null,
+            precio: precio,
+            moneda: moneda,
+            estado_pago: estadoPago,
+            cuando_paga: cuandoPaga || null,
+            estado_pedido: estadoPedido,
+            updated_at: new Date().toISOString()
+        }).eq('id', pEditPedidoId);
+        if (res.error) throw res.error;
+
+        cerrarModal('modal-p-edit-pedido');
+        await cargarPedidosPersonal();
+    } catch (e) {
+        alert('Error guardando pedido: ' + e.message);
+    } finally {
+        pSetBtnLoading('btn-p-guardar-eped', false);
+    }
+};
+
+async function eliminarPedidoPersonal(id, desc) {
+    if (!confirm('¿Eliminar el pedido "' + desc + '"?')) return;
+    try {
+        const res = await db.from('personal_pedidos').delete().eq('id', id);
+        if (res.error) throw res.error;
+        await cargarPedidosPersonal();
+    } catch (e) {
+        alert('Error eliminando pedido: ' + e.message);
+    }
+}

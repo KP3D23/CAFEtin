@@ -955,6 +955,205 @@ body.personal-glass-mode #btn-logout {
     margin-bottom: 16px;
 }
 
+.glass-kpi-grid-3 {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.glass-shell.solo-pedidos {
+    grid-template-columns: 1fr;
+}
+
+.glass-nav-btn {
+    position: relative;
+}
+
+.glass-nav-badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 0.68rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);
+}
+
+.pedido-upload-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.52);
+    border: 1px dashed rgba(15, 118, 110, 0.35);
+    margin-bottom: 10px;
+}
+
+.pedido-thumb-mini {
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 3px 8px rgba(4, 47, 46, 0.14);
+}
+
+.pedidos-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+}
+
+.pedido-card {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(240, 253, 250, 0.56) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    border-radius: 20px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 10px 24px rgba(4, 47, 46, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.pedido-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 30px rgba(4, 47, 46, 0.16);
+}
+
+.pedido-card.pedido-listo {
+    opacity: 0.84;
+    border-color: rgba(16, 185, 129, 0.45);
+}
+
+.pedido-card-top {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.pedido-thumb {
+    width: 82px;
+    height: 82px;
+    border-radius: 14px;
+    object-fit: cover;
+    flex-shrink: 0;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 6px 14px rgba(4, 47, 46, 0.16);
+    background: rgba(255, 255, 255, 0.5);
+}
+
+.pedido-thumb-placeholder {
+    width: 62px;
+    height: 62px;
+    border-radius: 14px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.5rem;
+    background: linear-gradient(135deg, rgba(204, 251, 241, 0.72), rgba(255, 255, 255, 0.65));
+    border: 1px solid rgba(255, 255, 255, 0.88);
+}
+
+.pedido-badges {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.pedido-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+}
+
+.pedido-pill-pend {
+    background: rgba(245, 158, 11, 0.18);
+    color: #92400e;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.pedido-pill-imp {
+    background: rgba(2, 132, 199, 0.16);
+    color: #075985;
+    border: 1px solid rgba(2, 132, 199, 0.4);
+}
+
+.pedido-pill-listo {
+    background: rgba(16, 185, 129, 0.18);
+    color: #065f46;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.pedido-pill-pagado {
+    background: rgba(16, 185, 129, 0.18);
+    color: #065f46;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.pedido-pill-porpagar {
+    background: rgba(220, 38, 38, 0.14);
+    color: #991b1b;
+    border: 1px solid rgba(220, 38, 38, 0.38);
+}
+
+.pedido-url-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: 10px;
+    background: rgba(13, 148, 136, 0.14);
+    color: #0f766e;
+    border: 1px solid rgba(13, 148, 136, 0.32);
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-decoration: none;
+    width: fit-content;
+}
+
+.pedido-url-link:hover {
+    background: rgba(13, 148, 136, 0.24);
+}
+
+.pedido-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 1px solid rgba(15, 118, 110, 0.12);
+}
+
+.pedido-act-btn {
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid rgba(15, 118, 110, 0.18);
+    background: rgba(255, 255, 255, 0.72);
+    color: #042f2e;
+}
+
+.pedido-act-btn:hover {
+    background: rgba(255, 255, 255, 0.96);
+}
+
 .glass-kpi-card {
     position: relative;
     overflow: hidden;

@@ -4,10 +4,10 @@
 
 ## 1. Estructura de Archivos
 - **`index.html`**: Interfaz única (SPA estática) con pantalla de login, Hub Super Usuario (`#superadmin-hub`), Módulo 1 **Cafetín** (`#nav-admin`, `#panel-*`), Módulo 2 **Bolsas** (`#bolsas-wrapper`, `#nav-bolsas`, `.b-panel`), Módulo 3 **Espacio Personal** (`#personal-wrapper`, `#nav-personal`, `.p-panel`) y modales.
-- **`app.js`** *(v26)*: Cliente Supabase (`db`), autenticación por roles (`SUPERADMIN`, `ADMIN`, `PASTOR`, `COBRADOR`, `BOLSAS`, `BOLSAS_VENDEDOR`), selector de espacios del Super Usuario (`#btn-superadmin-hub`, `seleccionarEspacioSuperAdmin`, `volverAlHubSuperAdmin`, toggle de clase `body.personal-glass-mode`), utilidades de modales/Consola SQL y toda la lógica del módulo **Cafetín**.
+- **`app.js`** *(v27)*: Cliente Supabase (`db`), autenticación por roles (`SUPERADMIN`, `ADMIN`, `PASTOR`, `COBRADOR`, `BOLSAS`, `BOLSAS_VENDEDOR`, `PERSONAL_PEDIDOS`), selector de espacios del Super Usuario (`#btn-superadmin-hub`, `seleccionarEspacioSuperAdmin`, `volverAlHubSuperAdmin`, toggle de clase `body.personal-glass-mode`), utilidades de modales/Consola SQL y toda la lógica del módulo **Cafetín**.
 - **`bolsas.js`** *(v12)*: Lógica exclusiva del módulo **Bolsas** (roles `BOLSAS` y `BOLSAS_VENDEDOR`), conversión BCV/USDT, POS con tarifas y facturas históricas, inventario con guardado masivo, deudores FIFO, flujo de aprobación de cobros, exportación a Excel (`.csv`), WhatsApp y generador de Nota de Entrega en imagen PNG (`<canvas>`).
-- **`personal.js`** *(v4)*: Lógica exclusiva del **Espacio Personal (Kawa)** (accesible solo desde `SUPERADMIN`), interfaz **Glassy Dashboard V2 (Verde Turquesa Cristal Espejo)** con saludo dinámico, gráficos SVG en vivo (evolución/flujo y dona de distribución), consolidado en **BCV** con 3 bloques separados en BCV/USDT (**💵 Mi Dinero Disponible**, **📥 Me Deben** y **📤 Debo**), ventas y gastos diarios, capturas históricas con Excel y cálculo semanal del **10% Diezmos** + entregas.
-- **`style.css`** *(v9)*: Estilos oscuros responsivos para Cafetín, Bolsas y Hub Super Usuario + tema **Glassy Dashboard V2 Verde Turquesa Cristal Espejo** estrictamente aislado bajo `body.personal-glass-mode` para Espacio Personal, badges de moneda/estado y tarjeta blanca `.recibo-preview-card`.
+- **`personal.js`** *(v5)*: Lógica exclusiva del **Espacio Personal (Kawa)** y **Pedidos Pendientes (Kawa + Leidy)**, interfaz **Glassy Dashboard V2 (Verde Turquesa Cristal Espejo)** con saludo dinámico, gráficos SVG en vivo, 3 bloques separados en BCV/USDT (**💵 Mi Dinero Disponible**, **📥 Me Deben**, **📤 Debo**), ventas/gastos diarios, capturas históricas con Excel, cálculo semanal del **10% Diezmos** y pestaña **🖨️ Pedidos** (con foto comprimida, URL MakerWorld, precio y estado de pago/impresión).
+- **`style.css`** *(v10)*: Estilos oscuros responsivos para Cafetín, Bolsas y Hub Super Usuario + tema **Glassy Dashboard V2 Verde Turquesa Cristal Espejo** estrictamente aislado bajo `body.personal-glass-mode` para Espacio Personal y tarjetas de Pedidos, badges de moneda/estado y tarjeta blanca `.recibo-preview-card`.
 
 ---
 
@@ -20,6 +20,7 @@
 | `COBRADOR` | Cafetín | Solo Deudores. |
 | `BOLSAS` (Jefe) | Bolsas | `📊 Menú`, `🧾 Facturación`, `📦 Inventario`, `👥 Deudores`, `⏳ Por Aprobar`, `📒 Historial`. Puede aprobar/rechazar cobros, anular facturas, eliminar movimientos y registrar compras/abonos a proveedor. **Sin Consola SQL visible.** |
 | `BOLSAS_VENDEDOR` | Bolsas | `📊 Menú`, `🧾 Facturación`, `👥 Deudores`, `📒 Historial`. Puede facturar (contado/crédito), registrar **solo Gastos Operativos**, y **reportar cobros** de deudas (quedan `PENDIENTE` hasta aprobación del jefe). No ve Inventario, Por Aprobar ni botones de Anular/Eliminar. |
+| `PERSONAL_PEDIDOS` | Personal (solo Pedidos) | Acceso exclusivo a la pestaña `🖨️ Pedidos` en tema Glassy turquesa (`leidy@cafetin.com`): puede crear, editar, marcar pagado/listo y eliminar pedidos 3D (descripción, foto, URL MakerWorld, precio, pago). Sin acceso a Balance, Diario, Diezmos, Capturas, Cafetín ni Bolsas. |
 
 ---
 
@@ -55,6 +56,7 @@
 - `personal_cierres`: `id`, `fecha`, `tasa_usdt`, `tasa_bcv`, `total_me_deben`, `total_debo`, `balance_neto`, `variacion_balance`, `ventas_periodo`, `ganancia_periodo`, `gastos_periodo`, `detalle_json`.
 - `personal_diezmos_cierres`: `id`, `fecha`, `ventas_total`, `ganancia_bruta`, `gastos_total`, `ganancia_neta`, `monto_diezmo`.
 - `personal_diezmos_pagos`: `id`, `fecha`, `monto`, `nota`.
+- `personal_pedidos`: `id`, `fecha`, `descripcion`, `imagen_url` (Data URL JPEG comprimida), `makerworld_url`, `precio`, `moneda` (`BCV`/`USDT`), `estado_pago` (`PAGADO`/`PENDIENTE`), `cuando_paga`, `estado_pedido` (`PENDIENTE`/`IMPRIMIENDO`/`LISTO`), `creado_por`, `updated_at`. *(Acceso RLS solo `SUPERADMIN` y `PERSONAL_PEDIDOS`).*
 
 ---
 
