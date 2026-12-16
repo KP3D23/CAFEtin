@@ -354,11 +354,87 @@ window.guardarTasasPersonal = async function () {
    2. BALANCE PERSONAL: MI DINERO, ME DEBEN Y DEBO (BCV / USDT)
    ========================================================= */
 let pSoportaTipoMiDinero = true;
+let pSoportaFormulaCol = true;
+
+function pEvaluarFormula(rawStr) {
+    const orig = String(rawStr === null || rawStr === undefined ? '' : rawStr).trim();
+    if (!orig) return { ok: false, error: 'Vacío' };
+
+    let expr = orig.replace(/^=+/, '').replace(/,/g, '.').replace(/\s+/g, '');
+    if (!expr || !/^[0-9.+\-*/()]+$/.test(expr)) {
+        return { ok: false, error: 'Caracteres no válidos' };
+    }
+
+    let pos = 0;
+    function parseExpr() {
+        let val = parseTerm();
+        while (pos < expr.length && (expr[pos] === '+' || expr[pos] === '-')) {
+            const op = expr[pos++];
+            const rhs = parseTerm();
+            val = (op === '+') ? (val + rhs) : (val - rhs);
+        }
+        return val;
+    }
+    function parseTerm() {
+        let val = parseFactor();
+        while (pos < expr.length && (expr[pos] === '*' || expr[pos] === '/')) {
+            const op = expr[pos++];
+            const rhs = parseFactor();
+            if (op === '/' && rhs === 0) throw new Error('División entre cero');
+            val = (op === '*') ? (val * rhs) : (val / rhs);
+        }
+        return val;
+    }
+    function parseFactor() {
+        if (expr[pos] === '+') { pos++; return parseFactor(); }
+        if (expr[pos] === '-') { pos++; return -parseFactor(); }
+        if (expr[pos] === '(') {
+            pos++;
+            const val = parseExpr();
+            if (expr[pos] !== ')') throw new Error('Falta paréntesis');
+            pos++;
+            return val;
+        }
+        const start = pos;
+        let dots = 0;
+        while (pos < expr.length && ((expr[pos] >= '0' && expr[pos] <= '9') || expr[pos] === '.')) {
+            if (expr[pos] === '.') dots++;
+            pos++;
+        }
+        if (pos === start || dots > 1) throw new Error('Número inválido');
+        const num = parseFloat(expr.slice(start, pos));
+        if (isNaN(num)) throw new Error('Número inválido');
+        return num;
+    }
+
+    try {
+        const res = parseExpr();
+        if (pos !== expr.length || !isFinite(res)) return { ok: false, error: 'Expresión incompleta' };
+        const sinSignoIni = expr.replace(/^[+-]/, '');
+        const esFormula = /[+\-*/()]/.test(sinSignoIni) || orig.charAt(0) === '=';
+        return {
+            ok: true,
+            valor: pRound2(res),
+            esFormula: esFormula,
+            formula: esFormula ? orig : ''
+        };
+    } catch (_) {
+        return { ok: false, error: 'Fórmula inválida' };
+    }
+}
 
 function pNormalizarCuenta(item) {
-    const rawDesc = String((item && item.descripcion) || '').trim();
-    const tieneTagDisp = /\s*\[DISPONIBLE\]$/i.test(rawDesc);
-    const descLimpia = rawDesc.replace(/\s*\[DISPONIBLE\]$/i, '').trim();
+    let rawDesc = String((item && item.descripcion) || '').trim();
+    const tieneTagDisp = /\s*\[DISPONIBLE\]/i.test(rawDesc);
+    let formula = (item && item.formula) ? String(item.formula).trim() : '';
+
+    const matchFx = rawDesc.match(/\s*\[FX:([^\]]+)\]/i);
+    if (matchFx) {
+        if (!formula) formula = matchFx[1].trim();
+        rawDesc = rawDesc.replace(/\s*\[FX:[^\]]+\]/gi, '');
+    }
+    const descLimpia = rawDesc.replace(/\s*\[DISPONIBLE\]/gi, '').trim();
+
     let tipoReal = (item && item.tipo) || 'ME_DEBEN';
     if (tipoReal === 'ME_DEBEN' && tieneTagDisp) {
         tipoReal = 'MI_DINERO';
@@ -369,7 +445,8 @@ function pNormalizarCuenta(item) {
         descripcion: descLimpia,
         monto: pNum(item.monto),
         moneda: item.moneda === 'USDT' ? 'USDT' : 'BCV',
-        orden: item.orden || 0
+        orden: item.orden || 0,
+        formula: formula
     };
 }
 
@@ -380,30 +457,53 @@ function pEsErrorCheckTipo(error) {
 }
 
 async function pGuardarCuentaEnDb(accion, id, datos) {
-    const usaFallback = (datos.tipo === 'MI_DINERO' && !pSoportaTipoMiDinero);
-    const payload = {
-        tipo: usaFallback ? 'ME_DEBEN' : datos.tipo,
-        descripcion: usaFallback ? (datos.descripcion + ' [DISPONIBLE]') : datos.descripcion,
-        monto: datos.monto,
-        moneda: datos.moneda
-    };
-    if (datos.orden !== undefined) payload.orden = datos.orden;
-    if (accion === 'update') payload.updated_at = new Date().toISOString();
+    const formulaLimpia = String(datos.formula || '').replace(/[\[\]]/g, '').trim();
 
-    let res = (accion === 'insert')
-        ? await db.from('personal_cuentas').insert([payload])
-        : await db.from('personal_cuentas').update(payload).eq('id', id);
+    const construirPayload = function (usarFallbackTipo, usarFallbackFormula) {
+        let descFinal = String(datos.descripcion || '').trim();
+        if (usarFallbackFormula && formulaLimpia) {
+            descFinal += ' [FX:' + formulaLimpia + ']';
+        }
+        if (usarFallbackTipo) {
+            descFinal += ' [DISPONIBLE]';
+        }
+        const p = {
+            tipo: usarFallbackTipo ? 'ME_DEBEN' : datos.tipo,
+            descripcion: descFinal,
+            monto: datos.monto,
+            moneda: datos.moneda
+        };
+        if (!usarFallbackFormula) {
+            p.formula = formulaLimpia || null;
+        }
+        if (datos.orden !== undefined) p.orden = datos.orden;
+        if (accion === 'update') p.updated_at = new Date().toISOString();
+        return p;
+    };
+
+    const ejecutar = function (payload) {
+        return (accion === 'insert')
+            ? db.from('personal_cuentas').insert([payload])
+            : db.from('personal_cuentas').update(payload).eq('id', id);
+    };
+
+    let fbTipo = (datos.tipo === 'MI_DINERO' && !pSoportaTipoMiDinero);
+    let fbFormula = !pSoportaFormulaCol;
+
+    let res = await ejecutar(construirPayload(fbTipo, fbFormula));
+
+    if (res.error && !fbFormula && pEsErrorColumnaFaltante(res.error)) {
+        pSoportaFormulaCol = false;
+        fbFormula = true;
+        res = await ejecutar(construirPayload(fbTipo, fbFormula));
+    }
 
     if (res.error && datos.tipo === 'MI_DINERO' && pEsErrorCheckTipo(res.error)) {
         pSoportaTipoMiDinero = false;
-        const payloadFb = Object.assign({}, payload, {
-            tipo: 'ME_DEBEN',
-            descripcion: datos.descripcion + ' [DISPONIBLE]'
-        });
-        res = (accion === 'insert')
-            ? await db.from('personal_cuentas').insert([payloadFb])
-            : await db.from('personal_cuentas').update(payloadFb).eq('id', id);
+        fbTipo = true;
+        res = await ejecutar(construirPayload(fbTipo, fbFormula));
     }
+
     return res;
 }
 
@@ -786,12 +886,12 @@ function renderGraficoDonutPersonal(bal) {
 window.agregarCuentaPersonal = async function (tipo) {
     const pref = (tipo === 'MI_DINERO') ? 'p-dn' : ((tipo === 'ME_DEBEN') ? 'p-md' : 'p-db');
     const desc = document.getElementById(pref + '-desc').value.trim();
-    const montoRaw = document.getElementById(pref + '-monto').value;
-    const monto = pNum(montoRaw);
+    const montoRaw = document.getElementById(pref + '-monto').value.trim();
+    const ev = pEvaluarFormula(montoRaw);
     const moneda = document.getElementById(pref + '-moneda').value;
 
-    if (!desc || montoRaw === '' || monto < 0) {
-        return alert('Escribe la descripción y un monto válido.');
+    if (!desc || !ev.ok || ev.valor < 0) {
+        return alert('Escribe la descripción y un monto o fórmula válida (ej: 150 o =(3992-6+13)).');
     }
 
     const maxOrden = pCuentas
@@ -802,7 +902,8 @@ window.agregarCuentaPersonal = async function (tipo) {
         const res = await pGuardarCuentaEnDb('insert', null, {
             tipo: tipo,
             descripcion: desc,
-            monto: monto,
+            monto: ev.valor,
+            formula: ev.esFormula ? ev.formula : '',
             moneda: moneda,
             orden: maxOrden + 1
         });
@@ -817,6 +918,48 @@ window.agregarCuentaPersonal = async function (tipo) {
     }
 };
 
+window.actualizarPreviewFormulaCuenta = function () {
+    const inp = document.getElementById('p-edit-monto');
+    const prev = document.getElementById('p-edit-formula-preview');
+    if (!inp || !prev) return;
+    const ev = pEvaluarFormula(inp.value);
+    if (!ev.ok) {
+        prev.style.color = '#f87171';
+        prev.innerText = '⚠️ Fórmula inválida';
+    } else if (ev.valor < 0) {
+        prev.style.color = '#f87171';
+        prev.innerText = '$' + ev.valor.toFixed(2) + ' (Negativo)';
+    } else {
+        prev.style.color = '#4ade80';
+        prev.innerText = '$' + ev.valor.toFixed(2);
+    }
+};
+
+window.aplicarMovimientoFormulaCuenta = function (signo) {
+    const inpMov = document.getElementById('p-edit-mov');
+    const inpMonto = document.getElementById('p-edit-monto');
+    if (!inpMov || !inpMonto) return;
+    const val = pNum(inpMov.value);
+    if (val <= 0) return alert('Escribe un monto mayor a 0 para ' + (signo === '+' ? 'sumar.' : 'restar.'));
+
+    const numTxt = Number.isInteger(val) ? String(val) : String(pRound2(val));
+    let actual = inpMonto.value.trim();
+    if (!actual) actual = '0';
+    if (/^\d+\.00$/.test(actual)) actual = actual.slice(0, -3);
+
+    if (actual.endsWith(')')) {
+        actual = actual.slice(0, -1) + signo + numTxt + ')';
+    } else if (actual.startsWith('=')) {
+        actual = actual + signo + numTxt;
+    } else {
+        actual = '=(' + actual + signo + numTxt + ')';
+    }
+
+    inpMonto.value = actual;
+    inpMov.value = '';
+    actualizarPreviewFormulaCuenta();
+};
+
 function abrirModalEditarCuentaPersonal(item) {
     pEditCuentaId = item.id;
     pEditCuentaTipo = item.tipo;
@@ -829,24 +972,30 @@ function abrirModalEditarCuentaPersonal(item) {
     const selTipo = document.getElementById('p-edit-tipo');
     if (selTipo) selTipo.value = item.tipo;
     document.getElementById('p-edit-desc').value = item.descripcion || '';
-    document.getElementById('p-edit-monto').value = pNum(item.monto).toFixed(2);
+    document.getElementById('p-edit-monto').value = item.formula ? item.formula : pNum(item.monto).toFixed(2);
     document.getElementById('p-edit-moneda').value = item.moneda === 'USDT' ? 'USDT' : 'BCV';
+    const inpMov = document.getElementById('p-edit-mov');
+    if (inpMov) inpMov.value = '';
+    actualizarPreviewFormulaCuenta();
     abrirModal('modal-p-edit-cuenta');
 }
 
 window.guardarEdicionCuentaPersonal = async function () {
     const tipoNuevo = document.getElementById('p-edit-tipo') ? document.getElementById('p-edit-tipo').value : pEditCuentaTipo;
     const desc = document.getElementById('p-edit-desc').value.trim();
-    const monto = Math.max(0, pNum(document.getElementById('p-edit-monto').value));
+    const rawMonto = document.getElementById('p-edit-monto').value.trim();
+    const ev = pEvaluarFormula(rawMonto);
     const moneda = document.getElementById('p-edit-moneda').value;
     if (!desc) return alert('La descripción no puede quedar vacía.');
+    if (!ev.ok || ev.valor < 0) return alert('Revisa el monto o la fórmula (ej: =(3992-6+13-1)). El resultado no puede ser negativo.');
 
     pSetBtnLoading('btn-p-guardar-edit', true, 'Guardando...');
     try {
         const res = await pGuardarCuentaEnDb('update', pEditCuentaId, {
             tipo: tipoNuevo,
             descripcion: desc,
-            monto: monto,
+            monto: ev.valor,
+            formula: ev.esFormula ? ev.formula : '',
             moneda: moneda
         });
         if (res.error) throw res.error;

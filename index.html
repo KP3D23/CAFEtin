@@ -787,7 +787,7 @@
 
                             <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
                                 <input type="text" id="p-dn-desc" placeholder="Ej: USDT Binance, Efectivo $, Bs Banco..." style="flex: 2; min-width: 140px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                                <input type="number" id="p-dn-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 80px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                <input type="text" id="p-dn-monto" inputmode="decimal" placeholder="$ o fórmula" style="flex: 1; min-width: 85px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
                                 <select id="p-dn-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
                                     <option value="USDT">USDT</option>
                                     <option value="BCV">BCV</option>
@@ -808,7 +808,7 @@
 
                                 <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
                                     <input type="text" id="p-md-desc" placeholder="Ej: Leidy, Alfredo, Franyher..." style="flex: 2; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                                    <input type="number" id="p-md-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 75px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                    <input type="text" id="p-md-monto" inputmode="decimal" placeholder="$ o fórmula" style="flex: 1; min-width: 85px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
                                     <select id="p-md-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
                                         <option value="BCV">BCV</option>
                                         <option value="USDT">USDT</option>
@@ -828,7 +828,7 @@
 
                                 <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
                                     <input type="text" id="p-db-desc" placeholder="Ej: Bolsas, Cafetín, Jefferson..." style="flex: 2; min-width: 120px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
-                                    <input type="number" id="p-db-monto" step="0.01" placeholder="$" style="flex: 1; min-width: 75px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                                    <input type="text" id="p-db-monto" inputmode="decimal" placeholder="$ o fórmula" style="flex: 1; min-width: 85px; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
                                     <select id="p-db-moneda" style="width: 82px; margin-bottom: 0; padding: 8px 6px; font-size: 0.85rem;">
                                         <option value="BCV">BCV</option>
                                         <option value="USDT">USDT</option>
@@ -1476,10 +1476,10 @@
             </select>
             <label>Descripción</label>
             <input type="text" id="p-edit-desc">
-            <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px;">
+            <div style="display: grid; grid-template-columns: 1.7fr 1fr; gap: 10px;">
                 <div>
-                    <label>Monto ($)</label>
-                    <input type="number" id="p-edit-monto" step="0.01">
+                    <label>Monto o Fórmula estilo Excel</label>
+                    <input type="text" id="p-edit-monto" inputmode="decimal" placeholder="Ej: =(3992-6+13-1)" oninput="actualizarPreviewFormulaCuenta()" style="margin-bottom: 6px; font-family: 'Consolas', monospace;">
                 </div>
                 <div>
                     <label>Moneda</label>
@@ -1487,6 +1487,18 @@
                         <option value="BCV">BCV</option>
                         <option value="USDT">USDT</option>
                     </select>
+                </div>
+            </div>
+            <div style="background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem;">
+                <span style="color: #94a3b8;">Resultado real (vista externa):</span>
+                <strong id="p-edit-formula-preview" style="color: #4ade80; font-size: 1rem;">$0.00</strong>
+            </div>
+            <div style="background: rgba(15, 23, 42, 0.7); border: 1px dashed #334155; border-radius: 10px; padding: 9px 10px; margin-bottom: 12px;">
+                <small style="display: block; color: #94a3b8; margin-bottom: 6px;">Agregar abono o cargo rápido a la fórmula:</small>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                    <input type="number" id="p-edit-mov" step="0.01" placeholder="Monto..." style="flex: 1; margin-bottom: 0; padding: 8px; font-size: 0.9rem;">
+                    <button type="button" onclick="aplicarMovimientoFormulaCuenta('+')" style="background: #059669; color: #fff; padding: 8px 11px; font-size: 0.84rem; white-space: nowrap;">+ Sumar</button>
+                    <button type="button" onclick="aplicarMovimientoFormulaCuenta('-')" style="background: #dc2626; color: #fff; padding: 8px 11px; font-size: 0.84rem; white-space: nowrap;">− Restar</button>
                 </div>
             </div>
             <div class="modal-btn-row">
@@ -1615,7 +1627,7 @@
 
     <script src="app.js?v=27"></script>
     <script src="bolsas.js?v=12"></script>
-    <script src="personal.js?v=8"></script>
+    <script src="personal.js?v=9"></script>
     <script>
         document.getElementById('abono-metodo').addEventListener('change', function(e) {
             document.getElementById('abono-banco-campos').style.display = (e.target.value === 'BANCO') ? 'block' : 'none';
